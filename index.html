@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>T&amp;C Weltkarte</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="T&amp;C Weltkarte">
+<meta name="theme-color" content="#0e1117">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+
+<!-- Login -->
+<section id="login" class="screen hidden">
+  <div class="login-box">
+    <div class="logo-globe" aria-hidden="true"></div>
+    <h1>T&amp;C Weltkarte</h1>
+    <p class="muted">Unsere Reisen. Unsere Erinnerungen.</p>
+    <form id="loginForm" autocomplete="on">
+      <input id="loginEmail" type="email" placeholder="E-Mail" autocomplete="username" required>
+      <input id="loginPw" type="password" placeholder="Passwort" autocomplete="current-password" required>
+      <button class="btn gold" type="submit">Anmelden</button>
+      <p id="loginErr" class="err"></p>
+    </form>
+  </div>
+</section>
+
+<!-- Name -->
+<section id="nameScreen" class="screen hidden">
+  <div class="login-box">
+    <h1>Wie heißt du?</h1>
+    <p class="muted">So sieht der andere, wer welches Foto hochgeladen hat.</p>
+    <form id="nameForm">
+      <input id="nameInput" type="text" placeholder="Dein Name" maxlength="20" required>
+      <button class="btn gold" type="submit">Weiter</button>
+    </form>
+  </div>
+</section>
+
+<!-- Main -->
+<main id="main" class="hidden">
+  <header class="top">
+    <h1>T&amp;C Weltkarte</h1>
+    <button id="btnSettings" class="icon-btn" aria-label="Einstellungen">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>
+    </button>
+  </header>
+
+  <div id="viewMap" class="view">
+    <div id="mapCard" class="map-card">
+      <svg id="map" viewBox="0 0 1000 520" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#f6e3a1"/>
+            <stop offset=".35" stop-color="#d9b45a"/>
+            <stop offset=".6" stop-color="#f2d98b"/>
+            <stop offset="1" stop-color="#b88a2e"/>
+          </linearGradient>
+          <pattern id="wish" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" fill="url(#gold)"/>
+            <rect width="2.4" height="6" fill="#ff7aa8" opacity=".85"/>
+          </pattern>
+        </defs>
+        <rect class="ocean" x="-5000" y="-5000" width="11000" height="11000"/>
+        <g id="mapG"></g>
+      </svg>
+      <button id="btnFull" class="map-btn" aria-label="Vollbild">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button id="btnReset" class="map-btn second" aria-label="Ansicht zurücksetzen">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
+      </button>
+    </div>
+
+    <div class="legend">
+      <span><i class="lg gold"></i>Noch offen</span>
+      <span><i class="lg seen"></i>Bereist</span>
+      <span><i class="lg wishl"></i>Wunschliste</span>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <section class="block" id="recentBlock">
+      <h2>Zuletzt hinzugefügt</h2>
+      <div class="strip" id="recent"></div>
+    </section>
+
+    <section class="block" id="wishBlock">
+      <h2>Wunschliste</h2>
+      <div class="chips" id="wishChips"></div>
+    </section>
+    <p class="hint">Tipp auf ein Land, um es freizurubbeln. Mit zwei Fingern zoomen.</p>
+  </div>
+
+  <div id="viewList" class="view hidden">
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="Land suchen …" autocomplete="off">
+    </div>
+    <div class="seg" id="seg">
+      <button data-f="all" class="on">Alle</button>
+      <button data-f="visited">Bereist</button>
+      <button data-f="wish">Wunschliste</button>
+    </div>
+    <ul id="list" class="list"></ul>
+  </div>
+
+  <nav class="tabbar">
+    <button data-v="viewMap" class="on">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/></svg>
+      Karte
+    </button>
+    <button data-v="viewList">
+      <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+      Länder
+    </button>
+  </nav>
+</main>
+
+<!-- Bottom sheet -->
+<div id="sheetBg" class="sheet-bg hidden"></div>
+<div id="sheet" class="sheet hidden" role="dialog">
+  <div class="grabber"></div>
+  <div id="sheetBody"></div>
+</div>
+
+<!-- Scratch overlay -->
+<div id="scratch" class="overlay hidden">
+  <button class="close-x" id="scratchClose" aria-label="Schließen">✕</button>
+  <p class="scratch-title" id="scratchTitle"></p>
+  <div class="scratch-stage" id="scratchStage">
+    <svg id="scratchSvg"></svg>
+    <canvas id="scratchCanvas"></canvas>
+  </div>
+  <div class="progress"><div id="scratchBar"></div></div>
+  <p class="muted small" id="scratchHint">Mit dem Finger freirubbeln</p>
+</div>
+
+<!-- Photo viewer -->
+<div id="viewer" class="overlay viewer hidden">
+  <div class="viewer-top">
+    <button class="close-x static" id="viewerClose" aria-label="Schließen">✕</button>
+    <span id="viewerCount"></span>
+    <button class="icon-btn danger" id="viewerDel" aria-label="Foto löschen">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+    </button>
+  </div>
+  <div class="viewer-track" id="viewerTrack"></div>
+  <p class="viewer-cap" id="viewerCap"></p>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<div id="confetti"></div>
+
+<input id="fileInput" type="file" accept="image/*" multiple hidden>
+
+<script src="config.js?v=1"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
