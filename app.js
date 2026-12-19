@@ -604,7 +604,8 @@ function renderProfile(){
     </div>
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
-    <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>`;
+    <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 4</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
