@@ -45,29 +45,36 @@ h2{font-size:15px;font-weight:600;margin:0 0 10px;color:var(--muted);text-transf
 .icon-btn.danger{color:#ff6b6b;background:rgba(255,255,255,.08)}
 .view{padding:0 14px}
 
-.map-card{position:relative;border-radius:20px;overflow:hidden;background:var(--ocean);border:1px solid var(--line);aspect-ratio:1000/520;touch-action:none}
+.map-card{position:fixed;inset:0;z-index:0;background:var(--ocean);touch-action:none}
 #map{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none}
 .ocean{fill:var(--ocean)}
 #mapG path{fill:url(#gold);stroke:#8a6a24;stroke-width:.35;vector-effect:non-scaling-stroke;transition:fill .5s}
 #mapG path.v{stroke:rgba(0,0,0,.35)}
 #mapG path.w{fill:url(#wish)}
 #mapG path.sel{stroke:#fff;stroke-width:1.6}
-.map-btn{position:absolute;right:10px;bottom:10px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;
-  background:rgba(14,17,23,.75);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08)}
-.map-btn.second{bottom:52px}
-.map-card.full{position:fixed;inset:0;z-index:30;border-radius:0;border:0;aspect-ratio:auto}
-.map-card.full .map-btn{bottom:calc(var(--sab) + 18px);right:16px}
-.map-card.full .map-btn.second{bottom:calc(var(--sab) + 62px)}
-
-.legend{display:flex;gap:16px;justify-content:center;font-size:12px;color:var(--muted);margin:10px 0 4px}
+.map-btn{position:absolute;right:14px;top:calc(var(--sat) + 74px);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
+  background:rgba(14,17,23,.75);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.1)}
+.stat-tile{position:fixed;left:14px;right:14px;bottom:calc(var(--sab) + 78px);z-index:6;display:flex;align-items:center;gap:14px;
+  padding:14px 16px;border-radius:20px;text-align:left;background:rgba(23,27,36,.84);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid rgba(255,255,255,.08);box-shadow:0 12px 34px rgba(0,0,0,.4)}
+.stat-tile:active{transform:scale(.985)}
+.stat-tile .num{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1}
+.stat-tile .lbl{flex:1;font-size:15px;line-height:1.25}
+.stat-tile .lbl small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.stat-tile .pct{text-align:right;font-size:13px;color:var(--muted)}
+.stat-tile .pct b{display:block;font-size:18px;color:var(--text)}
+.stat-tile .chev{color:var(--muted);font-size:18px;margin-left:2px}
+body.mapmode .top{background:linear-gradient(rgba(14,17,23,.9),rgba(14,17,23,.55) 70%,rgba(14,17,23,0));backdrop-filter:none;-webkit-backdrop-filter:none}
+body.mapmode .top h1{text-shadow:0 1px 8px rgba(0,0,0,.6)}
+.legend{display:flex;gap:16px;justify-content:center;font-size:12px;color:var(--muted);margin:16px 0 4px}
 .legend span{display:flex;align-items:center;gap:6px}
 .lg{width:12px;height:12px;border-radius:4px;display:inline-block}
 .lg.gold{background:linear-gradient(135deg,#f6e3a1,#d9b45a,#b88a2e)}
 .lg.seen{background:linear-gradient(135deg,#4fc3a1,#5da9e9,#f28ca8)}
 .lg.wishl{background:repeating-linear-gradient(45deg,#d9b45a 0 3px,#ff7aa8 3px 5px)}
 
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 22px}
-.stat{background:var(--surface);border-radius:16px;padding:14px 16px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0 0 18px}
+.stat{background:var(--surface2);border-radius:16px;padding:14px 16px}
 .stat b{display:block;font-size:26px;font-weight:700;letter-spacing:-.02em}
 .stat span{font-size:13px;color:var(--muted)}
 .stat.hero{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
@@ -161,3 +168,37 @@ h2{font-size:15px;font-weight:600;margin:0 0 10px;color:var(--muted);text-transf
 .cf{position:absolute;top:-12px;width:8px;height:12px;border-radius:2px;animation:drop linear forwards}
 @keyframes drop{to{transform:translate(var(--dx),110vh) rotate(var(--r));}}
 .done-msg{position:absolute;bottom:calc(var(--sab) + 30px);left:20px;right:20px;display:flex;flex-direction:column;gap:10px;animation:up .4s}
+
+/* ---------- Avatare ---------- */
+.who{overflow:hidden}
+.who img{width:100%;height:100%;object-fit:cover;display:block;opacity:1}
+.avatar-big{width:84px;height:84px;border-radius:50%;margin:4px auto 10px;display:grid;place-items:center;font-size:34px;font-weight:700;color:#1a1405;overflow:hidden}
+.avatar-big img{width:100%;height:100%;object-fit:cover}
+.prof-name{text-align:center;margin-bottom:18px}
+.prof-name h3{margin:0;font-size:20px}
+.prof-name p{margin:2px 0 0;color:var(--muted);font-size:14px}
+#btnSettings{overflow:hidden}
+#btnSettings img{width:100%;height:100%;object-fit:cover}
+.viewer-cap .who{position:static;display:inline-grid;vertical-align:middle;margin-right:6px;width:20px;height:20px;font-size:10px}
+.cont-chips{display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 18px}
+.cont-chips span{font-size:13px;background:var(--surface2);border-radius:999px;padding:6px 10px;color:var(--muted)}
+.cont-chips span b{color:var(--text);font-weight:600}
+
+/* ---------- Fotos-Reiter ---------- */
+.ph-top{display:flex;align-items:baseline;justify-content:space-between;margin:6px 0 14px}
+.ph-top h2{margin:0}
+.ph-top span{font-size:13px;color:var(--muted)}
+.albums{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:24px}
+.album{position:relative;aspect-ratio:1;border-radius:18px;overflow:hidden;background:var(--surface);text-align:left}
+.album img{width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}
+.album img.ok{opacity:1}
+.album .ov{position:absolute;inset:auto 0 0 0;padding:28px 12px 10px;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+.album .ov b{display:block;font-size:15px}
+.album .ov small{font-size:12px;color:rgba(255,255,255,.75)}
+.album-head{display:flex;align-items:center;gap:10px;margin:4px 0 16px}
+.album-head .back{width:36px;height:36px;border-radius:50%;background:var(--surface);font-size:20px;display:grid;place-items:center}
+.album-head .t{flex:1}
+.album-head .t b{display:block;font-size:20px;letter-spacing:-.02em}
+.album-head .t small{color:var(--muted);font-size:13px}
+.big-empty{text-align:center;color:var(--muted);padding:60px 20px;font-size:15px;line-height:1.5}
+.big-empty b{display:block;font-size:40px;margin-bottom:10px}

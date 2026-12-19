@@ -20,6 +20,11 @@ const status = c => S.countries[c]?.status || null;
 const photosOf = c => S.photos.filter(p => p.country_code === c);
 function userName(id){ return S.profiles[id]?.display_name || '?'; }
 function userColor(id){ const ids = Object.keys(S.profiles).sort(); const i = ids.indexOf(id); return USER_COLORS[(i < 0 ? 0 : i) % USER_COLORS.length]; }
+function avatar(id, cls = 'who'){
+  const p = S.profiles[id];
+  const inner = p?.avatar_path ? `<img data-p="${esc(p.avatar_path)}" alt="">` : esc((p?.display_name || '?')[0]);
+  return `<span class="${cls}" style="background:${userColor(id)}">${inner}</span>`;
+}
 function monthLabel(d){ if (!d) return ''; const [y,m] = d.split('-').map(Number); return fmtMonth.format(new Date(y, m - 1, 1)); }
 let toastT;
 function toast(msg, ms = 2200){ const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); if (ms) toastT = setTimeout(() => t.classList.add('hidden'), ms); }
@@ -45,7 +50,13 @@ function supabaseApi(){
     },
     async upsertCountry(row){ chk(await sb.from('countries').upsert({ ...row, updated_by:S.me.id, updated_at:new Date().toISOString() })); },
     async deleteCountry(code){ chk(await sb.from('countries').delete().eq('code', code)); },
-    async setProfile(name){ chk(await sb.from('profiles').upsert({ id:S.me.id, display_name:name })); },
+    async updateProfile(fields){ chk(await sb.from('profiles').upsert({ id:S.me.id, ...fields })); },
+    async uploadAvatar(img){
+      const path = `avatars/${S.me.id}/${Date.now()}.jpg`;
+      chk(await sb.storage.from('photos').upload(path, img.blob, { contentType:'image/jpeg', cacheControl:'31536000' }));
+      return path;
+    },
+    async removeFiles(paths){ if (paths.length) await sb.storage.from('photos').remove(paths); },
     async uploadPhoto(code, full, thumb){
       const id = crypto.randomUUID();
       const path = `${code}/${id}.jpg`, thumb_path = `${code}/${id}_t.jpg`;
@@ -94,7 +105,9 @@ function demoApi(){
     },
     async upsertCountry(row){ const d = db(); d.countries = d.countries || {}; d.countries[row.code] = { ...(d.countries[row.code] || {}), ...row, updated_by:me.id }; save(d); },
     async deleteCountry(code){ const d = db(); delete (d.countries || {})[code]; save(d); },
-    async setProfile(name){ const d = db(); d.profiles = { [me.id]:{ id:me.id, display_name:name } }; save(d); },
+    async updateProfile(fields){ const d = db(); d.profiles = d.profiles || {}; d.profiles[me.id] = { ...(d.profiles[me.id] || { id:me.id }), ...fields }; save(d); },
+    async uploadAvatar(img){ const path = `avatars/${me.id}/${Date.now()}.jpg`; blobs.set(path, URL.createObjectURL(img.blob)); return path; },
+    async removeFiles(){},
     async uploadPhoto(code, full, thumb){
       const id = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
       const row = { id, country_code:code, path:`${code}/${id}.jpg`, thumb_path:`${code}/${id}_t.jpg`, width:full.w, height:full.h, uploaded_by:me.id, created_at:new Date().toISOString() };
@@ -143,10 +156,11 @@ function paintMap(){
 // Pan & Zoom
 const PZ = { k:1, x:0, y:0, ptrs:new Map(), moved:0, t0:0, pinch:null };
 function ctm(){ return svg.getScreenCTM(); }
+function minK(){ const r = svg.getBoundingClientRect(); if (!r.width || !r.height) return 1; const a = r.width / 1000, b = r.height / 520; return Math.min(a, b) / Math.max(a, b); }
 function clampPZ(){
   const m = ctm(); if (!m) return;
   const r = svg.getBoundingClientRect(), s = m.a;
-  PZ.k = Math.max(1, Math.min(30, PZ.k));
+  PZ.k = Math.max(minK(), Math.min(30, PZ.k));
   const W = 1000 * PZ.k * s, H = 520 * PZ.k * s;
   let L = m.e + s * PZ.x, T = m.f + s * PZ.y;
   L = W <= r.width ? r.left + (r.width - W) / 2 : Math.min(r.left, Math.max(r.right - W, L));
@@ -155,7 +169,7 @@ function clampPZ(){
 }
 function applyPZ(){ clampPZ(); mapG.setAttribute('transform', `translate(${PZ.x.toFixed(2)} ${PZ.y.toFixed(2)}) scale(${PZ.k.toFixed(4)})`); }
 function zoomAt(cx, cy, f){
-  const m = ctm(); const nk = Math.max(1, Math.min(30, PZ.k * f)); f = nk / PZ.k;
+  const m = ctm(); const nk = Math.max(minK(), Math.min(30, PZ.k * f)); f = nk / PZ.k;
   const vx = (cx - m.e) / m.a, vy = (cy - m.f) / m.a;
   PZ.x = vx - (vx - PZ.x) * f; PZ.y = vy - (vy - PZ.y) * f; PZ.k = nk;
 }
@@ -202,46 +216,89 @@ svg.addEventListener('pointerup', ptrEnd);
 svg.addEventListener('pointercancel', ptrEnd);
 svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0022)); applyPZ(); }, { passive:false });
 svg.addEventListener('dblclick', e => { zoomAt(e.clientX, e.clientY, 2); applyPZ(); });
-$('#btnReset').onclick = resetPZ;
-$('#btnFull').onclick = () => {
-  const full = mapCard.classList.toggle('full');
-  svg.setAttribute('preserveAspectRatio', full ? 'xMidYMid slice' : 'xMidYMid meet');
-  requestAnimationFrame(resetPZ);
+$('#btnReset').onclick = () => {
+  // wechselt zwischen ganzer Welt und normaler Ansicht
+  if (PZ.k > minK() * 1.05){ PZ.k = minK(); PZ.x = 500 * (1 - PZ.k); PZ.y = 260 * (1 - PZ.k); applyPZ(); }
+  else resetPZ();
 };
 window.addEventListener('resize', () => requestAnimationFrame(applyPZ));
 
 /* ================= Übersicht ================= */
-function renderStats(){
+function statData(){
   const vis = S.world.filter(c => status(c.c) === 'visited');
   const area = vis.reduce((s, c) => s + c.a, 0);
-  const conts = new Set(vis.map(c => c.k).filter(Boolean));
-  const wish = S.world.filter(c => status(c.c) === 'wish').length;
+  const conts = {};
+  vis.forEach(c => { if (c.k) conts[c.k] = (conts[c.k] || 0) + 1; });
+  const wish = S.world.filter(c => status(c.c) === 'wish');
   const pct = area >= 10 ? area.toFixed(0) : area.toFixed(1).replace('.', ',');
-  $('#stats').innerHTML = `
-    <div class="stat hero"><div><b>${vis.length}</b><span>${vis.length === 1 ? 'Land' : 'Länder'} bereist</span></div>
-      <div style="text-align:right"><b style="font-size:22px">${pct} %</b><span>der Welt</span><div class="bar"><i style="width:${Math.min(100, area)}%"></i></div></div></div>
-    <div class="stat"><b>${conts.size}</b><span>${conts.size === 1 ? 'Kontinent' : 'Kontinente'}</span></div>
-    <div class="stat"><b>${S.photos.length}</b><span>Fotos</span></div>
-    <div class="stat"><b>${wish}</b><span>Wunschliste</span></div>`;
+  return { vis, area, pct, conts, wish };
 }
-async function renderRecent(){
-  const ph = S.photos.slice(0, 15);
-  $('#recentBlock').classList.toggle('hidden', !ph.length);
-  const el = $('#recent');
-  el.innerHTML = ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt=""><span class="cn">${flag(p.country_code)}</span>
-    <span class="who" style="background:${userColor(p.uploaded_by)}">${esc(userName(p.uploaded_by)[0] || '?')}</span></button>`).join('');
-  el.querySelectorAll('.ph').forEach(b => b.onclick = () => {
-    const p = S.photos.find(x => x.id === b.dataset.id); if (!p) return;
-    const list = photosOf(p.country_code); openViewer(list, list.indexOf(p));
-  });
-  fillImgs(el);
+function renderStats(){
+  const d = statData();
+  $('#statTile').innerHTML = `<span class="num">${d.vis.length}</span>
+    <span class="lbl">${d.vis.length === 1 ? 'Land' : 'Länder'} bereist<small>${d.vis.length ? 'Tippen für mehr' : 'Tipp auf ein Land zum Freirubbeln'}</small></span>
+    <span class="pct"><b>${d.pct} %</b>der Welt</span><span class="chev">⌃</span>`;
 }
-function renderWish(){
-  const w = S.world.filter(c => status(c.c) === 'wish');
-  $('#wishChips').innerHTML = w.length
-    ? w.map(c => `<button class="chip" data-c="${c.c}">${flag(c.c)} ${esc(c.n)}</button>`).join('')
-    : '<p class="empty">Noch leer – tipp ein Land an und setz es auf die Wunschliste.</p>';
-  $('#wishChips').querySelectorAll('.chip').forEach(b => b.onclick = () => openCountry(b.dataset.c));
+$('#statTile').onclick = () => openSheet(renderStatsSheet);
+function renderStatsSheet(){
+  const d = statData(), nc = Object.keys(d.conts).length;
+  $('#sheetBody').innerHTML = `
+    <div class="stats">
+      <div class="stat hero"><div><b>${d.vis.length}</b><span>${d.vis.length === 1 ? 'Land' : 'Länder'} bereist</span></div>
+        <div style="text-align:right"><b style="font-size:22px">${d.pct} %</b><span>der Welt</span><div class="bar"><i style="width:${Math.min(100, d.area)}%"></i></div></div></div>
+      <div class="stat"><b>${nc}</b><span>${nc === 1 ? 'Kontinent' : 'Kontinente'}</span></div>
+      <div class="stat"><b>${S.photos.length}</b><span>Fotos</span></div>
+      <div class="stat"><b>${d.wish.length}</b><span>Wunschliste</span></div>
+    </div>
+    ${nc ? `<div class="cont-chips">${Object.entries(d.conts).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span>${CONT[k]} <b>${n}</b></span>`).join('')}</div>` : ''}
+    <h2>Wunschliste</h2>
+    <div class="chips">${d.wish.length ? d.wish.map(c => `<button class="chip" data-c="${c.c}">${flag(c.c)} ${esc(c.n)}</button>`).join('')
+      : '<p class="empty">Noch leer – tipp ein Land an und setz es auf die Wunschliste.</p>'}</div>
+    <div class="legend">
+      <span><i class="lg gold"></i>Noch offen</span><span><i class="lg seen"></i>Bereist</span><span><i class="lg wishl"></i>Wunschliste</span>
+    </div>`;
+  $('#sheetBody').querySelectorAll('.chip').forEach(b => b.onclick = () => openCountry(b.dataset.c));
+}
+
+/* ================= Fotos-Reiter ================= */
+function renderPhotos(){
+  const body = $('#photosBody');
+  if (S.album && !photosOf(S.album).length && status(S.album) !== 'visited') S.album = null;
+  if (S.album){
+    const code = S.album, c = S.byCode[code], ph = photosOf(code);
+    body.innerHTML = `<div class="album-head"><button class="back" id="aBack">‹</button>
+        <div class="t"><b>${flag(code)} ${esc(c.n)}</b><small>${ph.length} ${ph.length === 1 ? 'Foto' : 'Fotos'}${S.countries[code]?.visited_on ? ' · ' + monthLabel(S.countries[code].visited_on) : ''}</small></div>
+        <button class="add-btn" id="aAdd">+ Hinzufügen</button></div>
+      ${ph.length ? `<div class="grid">${ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt="">${avatar(p.uploaded_by)}</button>`).join('')}</div>`
+        : '<div class="gal-empty">Noch keine Fotos in diesem Album.</div>'}`;
+    $('#aBack').onclick = () => { S.album = null; renderPhotos(); window.scrollTo(0, 0); };
+    $('#aAdd').onclick = () => { S.uploadCode = code; $('#fileInput').value = ''; $('#fileInput').click(); };
+    body.querySelectorAll('.grid .ph').forEach(b => b.onclick = () => openViewer(ph, ph.findIndex(p => p.id === b.dataset.id)));
+  } else {
+    const groups = {};
+    S.photos.forEach(p => (groups[p.country_code] ||= []).push(p));
+    const codes = Object.keys(groups).filter(c => S.byCode[c]); // bereits nach Datum sortiert
+    if (!codes.length){
+      body.innerHTML = `<div class="big-empty"><b>📸</b>Noch keine Fotos.<br>Rubbel ein Land frei und füge eure ersten Erinnerungen hinzu.</div>`;
+      return;
+    }
+    const recent = S.photos.filter(p => S.byCode[p.country_code]).slice(0, 12);
+    body.innerHTML = `
+      <div class="ph-top"><h2>Zuletzt hinzugefügt</h2><span>${S.photos.length} Fotos</span></div>
+      <div class="strip" style="margin-bottom:24px">${recent.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt=""><span class="cn">${flag(p.country_code)}</span>${avatar(p.uploaded_by)}</button>`).join('')}</div>
+      <div class="ph-top"><h2>Alben</h2><span>${codes.length} ${codes.length === 1 ? 'Land' : 'Länder'}</span></div>
+      <div class="albums">${codes.map(code => {
+        const g = groups[code];
+        return `<button class="album" data-c="${code}"><img data-p="${esc(g[0].thumb_path)}" alt="">
+          <span class="ov"><b>${flag(code)} ${esc(S.byCode[code].n)}</b><small>${g.length} ${g.length === 1 ? 'Foto' : 'Fotos'}</small></span></button>`;
+      }).join('')}</div>`;
+    body.querySelectorAll('.strip .ph').forEach(b => b.onclick = () => {
+      const p = S.photos.find(x => x.id === b.dataset.id); if (!p) return;
+      const list = photosOf(p.country_code); openViewer(list, list.indexOf(p));
+    });
+    body.querySelectorAll('.album').forEach(b => b.onclick = () => { S.album = b.dataset.c; renderPhotos(); window.scrollTo(0, 0); });
+  }
+  fillImgs(body);
 }
 async function fillImgs(root){
   const imgs = [...root.querySelectorAll('img[data-p]')]; if (!imgs.length) return;
@@ -276,16 +333,29 @@ $('#seg').onclick = e => {
 document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabbar button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== b.dataset.v));
-  if (b.dataset.v === 'viewList') renderList(); else requestAnimationFrame(applyPZ);
+  document.body.classList.toggle('mapmode', b.dataset.v === 'viewMap');
+  if (b.dataset.v === 'viewList') renderList();
+  else if (b.dataset.v === 'viewPhotos') renderPhotos();
+  else requestAnimationFrame(applyPZ);
   window.scrollTo(0, 0);
 });
 
 function renderAll(){
-  paintMap(); renderStats(); renderRecent(); renderWish();
+  paintMap(); renderStats(); renderHeaderAvatar();
   if (!$('#viewList').classList.contains('hidden')) renderList();
+  if (!$('#viewPhotos').classList.contains('hidden')) renderPhotos();
   if (S.sheet){
     const a = document.activeElement;
     if (!(a && $('#sheet').contains(a) && /INPUT|TEXTAREA/.test(a.tagName))) S.sheet.render();
+  }
+}
+
+function renderHeaderAvatar(){
+  const p = S.me && S.profiles[S.me.id], b = $('#btnSettings');
+  if (p?.avatar_path){
+    if (b.dataset.av !== p.avatar_path){ b.dataset.av = p.avatar_path; b.innerHTML = `<img data-p="${esc(p.avatar_path)}" alt="">`; fillImgs(b); }
+  } else if (b.dataset.av !== ''){
+    b.dataset.av = ''; b.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
   }
 }
 
@@ -326,8 +396,7 @@ function renderCountry(code){
       <div class="field"><label>Wann wart ihr dort?</label><input type="month" id="fMonth" value="${esc((row.visited_on || '').slice(0, 7))}"></div>
       <div class="field"><label>Notiz</label><textarea id="fNote" rows="2" placeholder="z. B. Roadtrip mit dem Mietwagen …">${esc(row.note || '')}</textarea></div>
       <div class="gal-head"><h2>Fotos${ph.length ? ` (${ph.length})` : ''}</h2><button class="add-btn" id="bAdd">+ Hinzufügen</button></div>
-      ${ph.length ? `<div class="grid">${ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt="">
-          <span class="who" style="background:${userColor(p.uploaded_by)}">${esc(userName(p.uploaded_by)[0] || '?')}</span></button>`).join('')}</div>`
+      ${ph.length ? `<div class="grid">${ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt="">${avatar(p.uploaded_by)}</button>`).join('')}</div>`
         : `<div class="gal-empty">Noch keine Fotos.<br>Füge eure ersten Erinnerungen hinzu.</div>`}
       <div class="sep"></div>
       <button class="btn danger" id="bUndo">Land wieder zurücksetzen</button>`;
@@ -506,7 +575,8 @@ function updViewer(){
   const p = V.list[V.i]; if (!p) return;
   const c = S.byCode[p.country_code];
   $('#viewerCount').textContent = `${V.i + 1} / ${V.list.length}`;
-  $('#viewerCap').textContent = `${flag(p.country_code)} ${c ? c.n : ''} · von ${userName(p.uploaded_by)}${p.created_at ? ' · ' + fmtDay.format(new Date(p.created_at)) : ''}`;
+  $('#viewerCap').innerHTML = `${flag(p.country_code)} ${esc(c ? c.n : '')}<br>${avatar(p.uploaded_by)}von ${esc(userName(p.uploaded_by))}${p.created_at ? ' · ' + fmtDay.format(new Date(p.created_at)) : ''}`;
+  fillImgs($('#viewerCap'));
 }
 $('#viewerTrack').addEventListener('scroll', debounce(() => { const tr = $('#viewerTrack'); V.i = Math.round(tr.scrollLeft / tr.clientWidth); updViewer(); }, 60));
 $('#viewerClose').onclick = () => { $('#viewer').classList.add('hidden'); $('#viewerTrack').innerHTML = ''; };
@@ -518,18 +588,50 @@ $('#viewerDel').onclick = async () => {
   } catch (e){ toast('Fehler: ' + (e.message || e)); }
 };
 
-/* ================= Einstellungen ================= */
-$('#btnSettings').onclick = () => openSheet(() => {
+/* ================= Einstellungen / Profil ================= */
+function renderProfile(){
   const me = S.profiles[S.me.id];
   $('#sheetBody').innerHTML = `
-    <div class="sh-head"><span class="who" style="position:static;width:44px;height:44px;font-size:18px;background:${userColor(S.me.id)}">${esc((me?.display_name || '?')[0])}</span>
-      <div><h3>${esc(me?.display_name || '')}</h3><p>${esc(S.me.email || '')}</p></div></div>
+    ${avatar(S.me.id, 'avatar-big')}
+    <div class="prof-name"><h3>${esc(me?.display_name || '')}</h3><p>${esc(S.me.email || '')}</p></div>
+    <div class="stack" style="margin-bottom:18px">
+      <button class="btn" id="bAvatar">${me?.avatar_path ? 'Profilfoto ändern' : '📷 Profilfoto hinzufügen'}</button>
+      ${me?.avatar_path ? '<button class="btn danger" id="bAvatarDel" style="padding:8px">Profilfoto entfernen</button>' : ''}
+    </div>
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>`;
-  $('#bName').onclick = async () => { const v = $('#fName').value.trim(); if (!v) return; try { await api.setProfile(v); await reload(); toast('Gespeichert'); } catch { toast('Fehler beim Speichern'); } };
+  fillImgs($('#sheetBody'));
+  $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
+  if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
+    try { const old = me.avatar_path; await api.updateProfile({ avatar_path:null }); await api.removeFiles([old]); await reload(); toast('Profilfoto entfernt'); }
+    catch (e){ toast('Fehler: ' + (e.message || e)); }
+  };
+  $('#bName').onclick = async () => { const v = $('#fName').value.trim(); if (!v) return; try { await api.updateProfile({ display_name:v }); await reload(); toast('Gespeichert'); } catch { toast('Fehler beim Speichern'); } };
   $('#bOut').onclick = async () => { await api.signOut(); closeSheet(); location.reload(); };
-});
+}
+$('#btnSettings').onclick = () => openSheet(renderProfile);
+$('#avatarInput').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  toast('Profilfoto wird hochgeladen …', 0);
+  try {
+    const img = await loadImage(f);
+    const side = Math.min(img.width, img.height), size = Math.min(400, side);
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+    x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    img.close?.();
+    const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Konvertierung fehlgeschlagen')), 'image/jpeg', .85));
+    const old = S.profiles[S.me.id]?.avatar_path;
+    const path = await api.uploadAvatar({ blob });
+    await api.updateProfile({ avatar_path:path });
+    if (old) api.removeFiles([old]).catch(() => {});
+    await reload(); toast('Profilfoto gespeichert');
+  } catch (err){
+    console.error(err);
+    toast(/avatar_path/.test(err.message || '') ? 'Datenbank-Update fehlt noch (SQL ausführen)' : 'Fehler: ' + (err.message || err), 4000);
+  }
+};
 
 /* ================= Login & Start ================= */
 $('#loginForm').onsubmit = async e => {
@@ -541,9 +643,9 @@ $('#loginForm').onsubmit = async e => {
 };
 $('#nameForm').onsubmit = async e => {
   e.preventDefault(); const v = $('#nameInput').value.trim(); if (!v) return;
-  try { await api.setProfile(v); await reload(); enterMain(); } catch (err){ toast('Fehler: ' + (err.message || err)); }
+  try { await api.updateProfile({ display_name:v }); await reload(); enterMain(); } catch (err){ toast('Fehler: ' + (err.message || err)); }
 };
-function enterMain(){ show('#main'); requestAnimationFrame(resetPZ); }
+function enterMain(){ show('#main'); document.body.classList.add('mapmode'); requestAnimationFrame(resetPZ); }
 async function afterLogin(user){
   S.me = user;
   await reload();
