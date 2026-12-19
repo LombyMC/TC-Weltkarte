@@ -50,7 +50,11 @@ function supabaseApi(){
     },
     async upsertCountry(row){ chk(await sb.from('countries').upsert({ ...row, updated_by:S.me.id, updated_at:new Date().toISOString() })); },
     async deleteCountry(code){ chk(await sb.from('countries').delete().eq('code', code)); },
-    async updateProfile(fields){ chk(await sb.from('profiles').upsert({ id:S.me.id, ...fields })); },
+    async updateProfile(fields){
+      // Profil existiert schon → nur die geänderten Felder aktualisieren (upsert würde display_name = null einfügen wollen)
+      if (S.profiles[S.me.id]) chk(await sb.from('profiles').update(fields).eq('id', S.me.id));
+      else chk(await sb.from('profiles').insert({ id:S.me.id, ...fields }));
+    },
     async uploadAvatar(img){
       const path = `avatars/${S.me.id}/${Date.now()}.jpg`;
       chk(await sb.storage.from('photos').upload(path, img.blob, { contentType:'image/jpeg', cacheControl:'31536000' }));
