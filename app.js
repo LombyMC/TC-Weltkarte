@@ -262,7 +262,21 @@ function settle(cx, cy, vx = 0, vy = 0){
   tx = clamp(tx, b.minX, b.maxX); ty = clamp(ty, b.minY, b.maxY);
   animateView(tk, tx, ty, { vx, vy, response:.6 });
 }
-function resetPZ(){ stopPZ(); PZ.k = 1; PZ.x = 0; PZ.y = 0; applyPZ(); }
+// Startansicht: Europa, mittig im freien Bereich zwischen Kopfzeile und Kachel
+const EUROPE = [[448, 44], [572, 152]]; // Kartenkoordinaten (Portugal/Irland bis Ukraine, Nordkap bis Zypern)
+function europeView(){
+  const m = ctm(), s = m.a, r = svg.getBoundingClientRect();
+  const top = Math.max(r.top, ($('.top')?.getBoundingClientRect().bottom || 0)) + 8;
+  const tile = $('#statTile').getBoundingClientRect();
+  const bottom = (tile.height ? tile.top : r.bottom) - 8;
+  const left = r.left + 12, right = r.right - 12;
+  const [[x0, y0], [x1, y1]] = EUROPE;
+  const k = clamp(Math.min((right - left) / ((x1 - x0) * s), (bottom - top) / ((y1 - y0) * s)), minK(), KMAX);
+  const cx = (left + right) / 2, cy = (top + bottom) / 2;
+  const b = bounds(k);
+  return { k, x:clamp((cx - m.e) / s - k * (x0 + x1) / 2, b.minX, b.maxX), y:clamp((cy - m.f) / s - k * (y0 + y1) / 2, b.minY, b.maxY) };
+}
+function resetPZ(){ stopPZ(); const v = europeView(); PZ.k = v.k; PZ.x = v.x; PZ.y = v.y; applyPZ(); }
 svg.addEventListener('pointerdown', e => {
   svg.setPointerCapture(e.pointerId);
   stopPZ(); // laufende Bewegung anhalten – man kann die Karte jederzeit „fangen“
@@ -317,7 +331,7 @@ svg.addEventListener('wheel', e => { e.preventDefault(); stopPZ(); zoomAt(e.clie
 $('#btnReset').onclick = () => { // wechselt zwischen ganzer Welt und normaler Ansicht
   const mk = minK();
   if (PZ.k > mk * 1.05) animateView(mk, 500 * (1 - mk), 260 * (1 - mk), { response:.5 });
-  else { const b = bounds(1); animateView(1, clamp(0, b.minX, b.maxX), clamp(0, b.minY, b.maxY), { response:.5 }); }
+  else { const v = europeView(); animateView(v.k, v.x, v.y, { response:.5 }); }
 };
 window.addEventListener('resize', () => requestAnimationFrame(applyPZ));
 
@@ -860,7 +874,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 5</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 6</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
