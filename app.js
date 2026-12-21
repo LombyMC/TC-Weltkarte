@@ -27,9 +27,69 @@ function avatar(id, cls = 'who'){
 }
 function monthLabel(d){ if (!d) return ''; const [y,m] = d.split('-').map(Number); return fmtMonth.format(new Date(y, m - 1, 1)); }
 let toastT;
-function toast(msg, ms = 2200){ const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); if (ms) toastT = setTimeout(() => t.classList.add('hidden'), ms); }
+// Statusmeldung; optional mit „Rückgängig“-Aktion (statt Rückfrage bei harmlosen Änderungen)
+function toast(msg, ms = 2200, action = null){
+  const t = $('#toast'); clearTimeout(toastT);
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button>${esc(action.label)}</button>` : '');
+  if (action) t.querySelector('button').onclick = () => { hideToast(); action.fn(); };
+  t.classList.remove('hidden'); requestAnimationFrame(() => t.classList.add('show'));
+  if (ms) toastT = setTimeout(hideToast, action ? Math.max(ms, 4500) : ms);
+}
+function hideToast(){ const t = $('#toast'); t.classList.remove('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 250); }
 function show(id){ for (const s of ['#login','#nameScreen','#main']) $(s).classList.toggle('hidden', s !== id); }
 function debounce(fn, ms){ let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+/* ================= Bewegung (Federn, Schwung, weiche Ränder) ================= */
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Feder nach Apples Modell: damping (1 = kein Überschwingen) + response (Sekunden, kleiner = schneller).
+// Startet immer vom aktuellen Wert und übernimmt die aktuelle Geschwindigkeit → jederzeit unterbrechbar.
+class Spring {
+  constructor(value, onUpdate, precision = .5){ this.x = value; this.v = 0; this.target = value; this.onUpdate = onUpdate; this.prec = precision; this.raf = 0; this.step = this.step.bind(this); }
+  get running(){ return !!this.raf; }
+  set(value){ this.stop(); this.x = value; this.v = 0; this.target = value; this.onUpdate(value); }
+  to(target, { response = .38, damping = 1, velocity } = {}, onDone){
+    this.target = target; this.response = response; this.damping = damping; this.onDone = onDone || null;
+    if (velocity !== undefined) this.v = velocity;
+    if (REDUCED.matches){ this.stop(); this.x = target; this.v = 0; this.onUpdate(target); const d = this.onDone; this.onDone = null; d && d(); return; }
+    if (!this.raf){ this.last = performance.now(); this.raf = requestAnimationFrame(this.step); }
+  }
+  step(t){
+    const dt = Math.min(.05, Math.max(0, (t - this.last) / 1000)); this.last = t;
+    const k = Math.pow(2 * Math.PI / this.response, 2), c = 4 * Math.PI * this.damping / this.response;
+    const n = Math.max(1, Math.ceil(dt / .004)), h = dt / n;
+    for (let i = 0; i < n; i++){ const a = -k * (this.x - this.target) - c * this.v; this.v += a * h; this.x += this.v * h; }
+    if (Math.abs(this.v) < this.prec * 6 && Math.abs(this.x - this.target) < this.prec){
+      this.x = this.target; this.v = 0; this.onUpdate(this.x); this.raf = 0;
+      const d = this.onDone; this.onDone = null; d && d(); return;
+    }
+    this.onUpdate(this.x);
+    this.raf = requestAnimationFrame(this.step);
+  }
+  stop(){ if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+}
+// Geschwindigkeit aus den letzten ~100 ms der Fingerbewegung
+function velocityTracker(){
+  const pts = [];
+  return {
+    reset(){ pts.length = 0; },
+    add(x, y){ const t = performance.now(); pts.push({ x, y, t }); while (pts.length > 2 && t - pts[0].t > 100) pts.shift(); },
+    get(){
+      if (pts.length < 2) return { x:0, y:0 };
+      const a = pts[0], b = pts[pts.length - 1];
+      if (performance.now() - b.t > 70) return { x:0, y:0 }; // Finger lag still → kein Schwung
+      const dt = Math.max(.008, (b.t - a.t) / 1000);
+      return { x:(b.x - a.x) / dt, y:(b.y - a.y) / dt };
+    }
+  };
+}
+// Apples Projektion: wohin würde die Bewegung mit diesem Schwung auslaufen?
+const project = (v, d = .998) => (v / 1000) * d / (1 - d);
+// Gummiband: je weiter über den Rand, desto weniger folgt das Element
+const rubberband = (over, dim, c = .55) => (over * dim * c) / (dim + c * Math.abs(over));
+const soft = (v, min, max, dim) => v < min ? min - rubberband(min - v, dim) : v > max ? max + rubberband(v - max, dim) : v;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// :active-Feedback sofort beim Berühren (iOS braucht dafür einen touchstart-Listener)
+document.addEventListener('touchstart', () => {}, { passive:true });
 
 /* ================= API: Supabase ================= */
 function supabaseApi(){
@@ -157,73 +217,107 @@ function paintMap(){
   }
 }
 
-// Pan & Zoom
+// Pan & Zoom – folgt dem Finger 1:1, läuft mit Schwung aus, federt an den Rändern zurück
 const PZ = { k:1, x:0, y:0, ptrs:new Map(), moved:0, t0:0, pinch:null };
+const KMAX = 30;
+const vtMap = velocityTracker();
+function renderPZ(){ mapG.setAttribute('transform', `translate(${PZ.x.toFixed(2)} ${PZ.y.toFixed(2)}) scale(${PZ.k.toFixed(4)})`); }
+const spX = new Spring(0, v => { PZ.x = v; renderPZ(); }, .05);
+const spY = new Spring(0, v => { PZ.y = v; renderPZ(); }, .05);
+const spK = new Spring(1, v => { PZ.k = v; renderPZ(); }, .0005);
+function stopPZ(){ spX.stop(); spY.stop(); spK.stop(); }
 function ctm(){ return svg.getScreenCTM(); }
 function minK(){ const r = svg.getBoundingClientRect(); if (!r.width || !r.height) return 1; const a = r.width / 1000, b = r.height / 520; return Math.min(a, b) / Math.max(a, b); }
-function clampPZ(){
-  const m = ctm(); if (!m) return;
-  const r = svg.getBoundingClientRect(), s = m.a;
-  PZ.k = Math.max(minK(), Math.min(30, PZ.k));
-  const W = 1000 * PZ.k * s, H = 520 * PZ.k * s;
-  let L = m.e + s * PZ.x, T = m.f + s * PZ.y;
-  L = W <= r.width ? r.left + (r.width - W) / 2 : Math.min(r.left, Math.max(r.right - W, L));
-  T = H <= r.height ? r.top + (r.height - H) / 2 : Math.min(r.top, Math.max(r.bottom - H, T));
-  PZ.x = (L - m.e) / s; PZ.y = (T - m.f) / s;
+// erlaubter Bereich für die Verschiebung bei Zoomstufe k (in Kartenkoordinaten)
+function bounds(k){
+  const m = ctm(), r = svg.getBoundingClientRect(), s = m.a;
+  const W = 1000 * k * s, H = 520 * k * s;
+  const [l0, l1] = W <= r.width ? [r.left + (r.width - W) / 2, r.left + (r.width - W) / 2] : [r.right - W, r.left];
+  const [t0, t1] = H <= r.height ? [r.top + (r.height - H) / 2, r.top + (r.height - H) / 2] : [r.bottom - H, r.top];
+  return { minX:(l0 - m.e) / s, maxX:(l1 - m.e) / s, minY:(t0 - m.f) / s, maxY:(t1 - m.f) / s, dimX:r.width / s, dimY:r.height / s };
 }
-function applyPZ(){ clampPZ(); mapG.setAttribute('transform', `translate(${PZ.x.toFixed(2)} ${PZ.y.toFixed(2)}) scale(${PZ.k.toFixed(4)})`); }
+function applyPZ(){ // sofort in gültigen Bereich (z. B. nach Größenänderung)
+  stopPZ(); PZ.k = clamp(PZ.k, minK(), KMAX);
+  const b = bounds(PZ.k); PZ.x = clamp(PZ.x, b.minX, b.maxX); PZ.y = clamp(PZ.y, b.minY, b.maxY);
+  spX.x = PZ.x; spY.x = PZ.y; spK.x = PZ.k; renderPZ();
+}
 function zoomAt(cx, cy, f){
-  const m = ctm(); const nk = Math.max(minK(), Math.min(30, PZ.k * f)); f = nk / PZ.k;
-  const vx = (cx - m.e) / m.a, vy = (cy - m.f) / m.a;
-  PZ.x = vx - (vx - PZ.x) * f; PZ.y = vy - (vy - PZ.y) * f; PZ.k = nk;
+  const m = ctm(), vx = (cx - m.e) / m.a, vy = (cy - m.f) / m.a;
+  PZ.x = vx - (vx - PZ.x) * f; PZ.y = vy - (vy - PZ.y) * f; PZ.k *= f;
 }
-function resetPZ(){ PZ.k = 1; PZ.x = 0; PZ.y = 0; applyPZ(); }
-function zoomToCountry(code){
-  const c = S.byCode[code]; if (!c) return;
-  const [[x0, y0], [x1, y1]] = c.b;
-  const k = Math.max(1, Math.min(12, 0.5 * Math.min(1000 / Math.max(x1 - x0, 1), 520 / Math.max(y1 - y0, 1))));
-  PZ.k = k; PZ.x = 500 - k * (x0 + x1) / 2; PZ.y = 260 - k * (y0 + y1) / 2; applyPZ();
+// animiert zu einer Ansicht; Geschwindigkeit des Fingers wird übernommen
+function animateView(k, x, y, { vx = 0, vy = 0, response = .55, damping = 1 } = {}){
+  spK.x = PZ.k; spX.x = PZ.x; spY.x = PZ.y;
+  spK.to(k, { response, damping, velocity:0 });
+  spX.to(x, { response, damping, velocity:vx });
+  spY.to(y, { response, damping, velocity:vy });
 }
+function settle(cx, cy, vx = 0, vy = 0){
+  const r = svg.getBoundingClientRect();
+  if (cx == null){ cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+  const tk = clamp(PZ.k, minK(), KMAX), f = tk / PZ.k;
+  const m = ctm(), px = (cx - m.e) / m.a, py = (cy - m.f) / m.a;
+  let tx = px - (px - PZ.x) * f + project(vx), ty = py - (py - PZ.y) * f + project(vy);
+  const b = bounds(tk);
+  tx = clamp(tx, b.minX, b.maxX); ty = clamp(ty, b.minY, b.maxY);
+  animateView(tk, tx, ty, { vx, vy, response:.6 });
+}
+function resetPZ(){ stopPZ(); PZ.k = 1; PZ.x = 0; PZ.y = 0; applyPZ(); }
 svg.addEventListener('pointerdown', e => {
   svg.setPointerCapture(e.pointerId);
+  stopPZ(); // laufende Bewegung anhalten – man kann die Karte jederzeit „fangen“
   PZ.ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
-  if (PZ.ptrs.size === 1){ PZ.moved = 0; PZ.t0 = Date.now(); }
+  if (PZ.ptrs.size === 1){ PZ.moved = 0; PZ.t0 = Date.now(); vtMap.reset(); vtMap.add(e.clientX, e.clientY); PZ.rx = PZ.x; PZ.ry = PZ.y; }
   if (PZ.ptrs.size === 2){ const [a, b] = [...PZ.ptrs.values()]; PZ.pinch = { d:Math.hypot(a.x - b.x, a.y - b.y), x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; PZ.moved = 99; }
 });
 svg.addEventListener('pointermove', e => {
   const prev = PZ.ptrs.get(e.pointerId); if (!prev) return;
   const cur = { x:e.clientX, y:e.clientY }; PZ.ptrs.set(e.pointerId, cur);
   const s = ctm().a;
-  if (PZ.ptrs.size === 1){
-    PZ.x += (cur.x - prev.x) / s; PZ.y += (cur.y - prev.y) / s;
+  if (PZ.ptrs.size === 1 && !PZ.pinch){
     PZ.moved += Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
+    PZ.rx += (cur.x - prev.x) / s; PZ.ry += (cur.y - prev.y) / s;
+    const b = bounds(PZ.k);
+    PZ.x = soft(PZ.rx, b.minX, b.maxX, b.dimX); PZ.y = soft(PZ.ry, b.minY, b.maxY, b.dimY);
+    vtMap.add(cur.x, cur.y);
   } else if (PZ.ptrs.size === 2 && PZ.pinch){
     const [a, b] = [...PZ.ptrs.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     PZ.x += (mx - PZ.pinch.x) / s; PZ.y += (my - PZ.pinch.y) / s;
-    zoomAt(mx, my, d / PZ.pinch.d);
+    let f = d / PZ.pinch.d;
+    if ((PZ.k < minK() && f < 1) || (PZ.k > KMAX && f > 1)) f = Math.pow(f, .3); // weicher Widerstand jenseits der Grenzen
+    zoomAt(mx, my, f);
     PZ.pinch = { d, x:mx, y:my };
   }
-  applyPZ();
+  renderPZ();
 });
 function ptrEnd(e){
   if (!PZ.ptrs.has(e.pointerId)) return;
+  const wasPinch = !!PZ.pinch;
   PZ.ptrs.delete(e.pointerId);
-  if (PZ.ptrs.size < 2) PZ.pinch = null;
-  if (PZ.ptrs.size === 0 && e.type === 'pointerup' && PZ.moved < 10 && Date.now() - PZ.t0 < 600){
+  if (PZ.ptrs.size === 1 && wasPinch){ // ein Finger bleibt: weiterziehen ohne Sprung
+    PZ.pinch = null; PZ.rx = PZ.x; PZ.ry = PZ.y; vtMap.reset(); PZ.settleC = { x:e.clientX, y:e.clientY }; return;
+  }
+  if (PZ.ptrs.size > 0) return;
+  PZ.pinch = null;
+  if (e.type === 'pointerup' && PZ.moved < 10 && Date.now() - PZ.t0 < 600){
     const el = document.elementFromPoint(e.clientX, e.clientY);
     const p = el && el.closest && el.closest('path[data-c]');
     if (p) openCountry(p.dataset.c);
+    settle(); return;
   }
+  const v = vtMap.get(), s = ctm().a;
+  if (wasPinch) settle(e.clientX, e.clientY);
+  else settle(PZ.settleC?.x, PZ.settleC?.y, v.x / s, v.y / s);
+  PZ.settleC = null;
 }
 svg.addEventListener('pointerup', ptrEnd);
 svg.addEventListener('pointercancel', ptrEnd);
-svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0022)); applyPZ(); }, { passive:false });
-svg.addEventListener('dblclick', e => { zoomAt(e.clientX, e.clientY, 2); applyPZ(); });
-$('#btnReset').onclick = () => {
-  // wechselt zwischen ganzer Welt und normaler Ansicht
-  if (PZ.k > minK() * 1.05){ PZ.k = minK(); PZ.x = 500 * (1 - PZ.k); PZ.y = 260 * (1 - PZ.k); applyPZ(); }
-  else resetPZ();
+svg.addEventListener('wheel', e => { e.preventDefault(); stopPZ(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0022)); applyPZ(); }, { passive:false });
+$('#btnReset').onclick = () => { // wechselt zwischen ganzer Welt und normaler Ansicht
+  const mk = minK();
+  if (PZ.k > mk * 1.05) animateView(mk, 500 * (1 - mk), 260 * (1 - mk), { response:.5 });
+  else { const b = bounds(1); animateView(1, clamp(0, b.minX, b.maxX), clamp(0, b.minY, b.maxY), { response:.5 }); }
 };
 window.addEventListener('resize', () => requestAnimationFrame(applyPZ));
 
@@ -364,20 +458,66 @@ function renderHeaderAvatar(){
 }
 
 /* ================= Bottom Sheet ================= */
+// Kommt von unten, geht nach unten. Folgt dem Finger 1:1, übernimmt den Schwung,
+// lässt sich mitten in der Bewegung wieder greifen.
+const sheetEl = $('#sheet'), scrimEl = $('#sheetBg');
+let sheetH = 600;
+const spSheet = new Spring(0, y => {
+  sheetEl.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+  scrimEl.style.opacity = clamp(1 - y / sheetH, 0, 1).toFixed(3);
+});
 function openSheet(render, code = null){
+  const wasOpen = !!S.sheet;
   S.sheet = { render, code };
-  $('#sheetBg').classList.remove('hidden'); $('#sheet').classList.remove('hidden');
-  $('#sheet').scrollTop = 0; render(); paintMap();
+  scrimEl.classList.remove('hidden'); sheetEl.classList.remove('hidden');
+  sheetEl.scrollTop = 0; render(); paintMap();
+  sheetH = sheetEl.offsetHeight || 600;
+  if (!wasOpen && !spSheet.running) spSheet.set(sheetH);
+  spSheet.to(0, { response:.38, damping:1 });
 }
-function closeSheet(){
-  S.sheet = null; $('#sheetBg').classList.add('hidden'); $('#sheet').classList.add('hidden'); paintMap();
+function closeSheet(velocity = 0){
+  if (!S.sheet) return;
+  S.sheet = null; paintMap();
+  if (document.activeElement && sheetEl.contains(document.activeElement)) document.activeElement.blur();
+  sheetH = sheetEl.offsetHeight || sheetH;
+  spSheet.to(sheetH, { response:.32, damping:1, velocity }, () => {
+    if (!S.sheet){ sheetEl.classList.add('hidden'); scrimEl.classList.add('hidden'); }
+  });
 }
-$('#sheetBg').onclick = closeSheet;
-(() => { // nach unten wischen zum Schließen
-  let y0 = null; const sh = $('#sheet');
-  sh.addEventListener('touchstart', e => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive:true });
-  sh.addEventListener('touchmove', e => { if (y0 == null) return; const dy = e.touches[0].clientY - y0; if (dy > 0) sh.style.transform = `translateY(${dy}px)`; }, { passive:true });
-  sh.addEventListener('touchend', e => { if (y0 == null) return; const dy = e.changedTouches[0].clientY - y0; sh.style.transform = ''; y0 = null; if (dy > 110) closeSheet(); });
+scrimEl.onclick = () => closeSheet();
+(() => {
+  const vt = velocityTracker(); let d = null;
+  sheetEl.addEventListener('touchstart', e => {
+    if (!S.sheet) return;
+    const t = e.touches[0];
+    d = { x0:t.clientX, y0:t.clientY, start:spSheet.x, decided:false, active:false };
+    vt.reset(); vt.add(0, t.clientY);
+    if (spSheet.running){ spSheet.stop(); d.decided = d.active = true; } // mitten in der Bewegung gegriffen
+  }, { passive:true });
+  sheetEl.addEventListener('touchmove', e => {
+    if (!d) return;
+    const t = e.touches[0], dx = t.clientX - d.x0, dy = t.clientY - d.y0;
+    if (!d.decided && Math.hypot(dx, dy) > 8){
+      d.decided = true;
+      const grab = e.target.closest('.grabber');
+      d.active = (grab || sheetEl.scrollTop <= 0) && dy > 0 && Math.abs(dy) > Math.abs(dx);
+      d.y0 = t.clientY; d.start = spSheet.x;
+    }
+    if (!d.active) return;
+    e.preventDefault();
+    let y = d.start + (t.clientY - d.y0);
+    if (y < 0) y = -rubberband(-y, sheetH);
+    spSheet.set(y); vt.add(0, t.clientY);
+  }, { passive:false });
+  const end = () => {
+    if (!d) return; const was = d; d = null;
+    if (!was.active) return;
+    const v = vt.get().y, proj = spSheet.x + project(v);
+    if (proj > sheetH * .45 && S.sheet) closeSheet(v);
+    else spSheet.to(0, { response:.3, damping:Math.abs(v) > 300 ? .8 : 1, velocity:v });
+  };
+  sheetEl.addEventListener('touchend', end);
+  sheetEl.addEventListener('touchcancel', end);
 })();
 
 function openCountry(code){
@@ -411,8 +551,9 @@ function renderCountry(code){
     $('#bScratch').onclick = () => scratch(code);
     $('#bWish').onclick = async () => {
       try {
+        const undo = async () => { try { if (st === 'wish') await api.upsertCountry({ code, status:'wish' }); else await api.deleteCountry(code); await reload(); } catch {} };
         if (st === 'wish') await api.deleteCountry(code); else await api.upsertCountry({ code, status:'wish' });
-        await reload(); toast(st === 'wish' ? 'Von der Wunschliste entfernt' : 'Auf die Wunschliste gesetzt ♡');
+        await reload(); toast(st === 'wish' ? 'Von der Wunschliste entfernt' : 'Auf die Wunschliste gesetzt', 2500, { label:'Rückgängig', fn:undo });
       } catch (e){ toast('Fehler: ' + (e.message || e)); }
     };
   } else {
@@ -426,9 +567,11 @@ function renderCountry(code){
     body.querySelectorAll('.grid .ph').forEach(b => b.onclick = () => { const list = photosOf(code); openViewer(list, list.findIndex(p => p.id === b.dataset.id)); });
     fillImgs(body);
     $('#bUndo').onclick = async () => {
-      const n = photosOf(code).length;
-      if (!confirm(n ? `${c.n} zurücksetzen? Dabei werden auch ${n} ${n === 1 ? 'Foto' : 'Fotos'} gelöscht.` : `${c.n} wieder mit Gold überziehen?`)) return;
-      try { for (const p of photosOf(code)) await api.deletePhoto(p); await api.deleteCountry(code); await reload(); toast('Zurückgesetzt'); }
+      const n = photosOf(code).length, prev = { ...row };
+      // Nur mit Fotos ist es endgültig → dann nachfragen; sonst einfach rückgängig machbar
+      if (n && !confirm(`${c.n} zurücksetzen? Dabei werden auch ${n} ${n === 1 ? 'Foto' : 'Fotos'} endgültig gelöscht.`)) return;
+      const undo = async () => { try { await api.upsertCountry({ code, status:'visited', visited_on:prev.visited_on ?? null, note:prev.note ?? null }); await reload(); openCountry(code); } catch {} };
+      try { for (const p of photosOf(code)) await api.deletePhoto(p); await api.deleteCountry(code); await reload(); toast(`${c.n} zurückgesetzt`, 2500, n ? null : { label:'Rückgängig', fn:undo }); }
       catch (e){ toast('Fehler: ' + (e.message || e)); }
     };
   }
@@ -445,8 +588,10 @@ function scratch(code){
   ov.querySelector('.done-msg')?.remove();
   ov.classList.remove('hidden');
   cv.style.opacity = '1';
+  if (!spScratch.running) spScratch.set(0);
+  spScratch.to(1, { response:.4, damping:1 });
 
-  const r = stage.getBoundingClientRect(), W = r.width, H = r.height, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = stage.offsetWidth, H = stage.offsetHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
   const [[x0, y0], [x1, y1]] = c.b, bw = Math.max(x1 - x0, .5), bh = Math.max(y1 - y0, .5);
   const s = Math.min(W / bw, H / bh) * 0.84, tx = (W - bw * s) / 2 - x0 * s, ty = (H - bh * s) / 2 - y0 * s;
   const fat = 7; // macht winzige Inseln sichtbar
@@ -478,7 +623,7 @@ function scratch(code){
   ctx.globalCompositeOperation = 'destination-out';
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 38 * dpr;
   let last = null, moves = 0, done = false, revealT;
-  const pt = e => { const b = cv.getBoundingClientRect(); return { x:(e.clientX - b.left) * dpr, y:(e.clientY - b.top) * dpr }; };
+  const pt = e => { const b = cv.getBoundingClientRect(); return { x:(e.clientX - b.left) * cv.width / b.width, y:(e.clientY - b.top) * cv.height / b.height }; };
   const finish = async () => {
     if (done) return; done = true; clearTimeout(revealT);
     cv.style.opacity = '0'; $('#scratchBar').style.width = '100%';
@@ -513,7 +658,16 @@ function scratch(code){
   if (!total) finish();
   ov._cleanup = () => clearTimeout(revealT);
 }
-function closeScratch(){ const ov = $('#scratch'); ov._cleanup?.(); ov.classList.add('hidden'); ov.querySelector('.done-msg')?.remove(); }
+// Overlay „materialisiert“ sich: Deckkraft und Größe gemeinsam, beim Schließen derselbe Weg zurück
+const spScratch = new Spring(0, p => {
+  const ov = $('#scratch');
+  ov.style.opacity = clamp(p, 0, 1).toFixed(3);
+  $('#scratchStage').style.transform = `scale(${(.92 + .08 * p).toFixed(4)})`;
+}, .002);
+function closeScratch(){
+  const ov = $('#scratch'); ov._cleanup?.();
+  spScratch.to(0, { response:.3, damping:1 }, () => { ov.classList.add('hidden'); ov.querySelector('.done-msg')?.remove(); });
+}
 $('#scratchClose').onclick = closeScratch;
 function flakeAt(x, y){
   const f = document.createElement('i'); f.className = 'flake';
@@ -522,6 +676,7 @@ function flakeAt(x, y){
   document.body.appendChild(f); setTimeout(() => f.remove(), 950);
 }
 function confetti(){
+  if (REDUCED.matches) return;
   const box = $('#confetti'), cols = ['#f2d98b','#d9b45a','#ff7aa8','#5da9e9','#4fc3a1','#fff'];
   for (let i = 0; i < 90; i++){
     const d = document.createElement('i'); d.className = 'cf';
@@ -566,29 +721,129 @@ $('#fileInput').onchange = async e => {
 };
 
 /* ================= Foto-Ansicht ================= */
-let V = { list:[], i:0 };
+// Öffnet sich aus dem angetippten Vorschaubild und kehrt beim Schließen dorthin zurück.
+// Nach oben/unten wischen schließt (folgt dem Finger, übernimmt den Schwung). Tippen = Vollbild.
+let V = { list:[], i:0, src:null };
+const viewerEl = $('#viewer'), trackEl = $('#viewerTrack');
+const VT = { tx:0, ty:0, sc:1, bd:0 };
+const curImg = () => trackEl.children[V.i]?.querySelector('img');
+function renderV(){
+  const img = curImg();
+  if (img) img.style.transform = `translate3d(${VT.tx.toFixed(1)}px,${VT.ty.toFixed(1)}px,0) scale(${VT.sc.toFixed(4)})`;
+  viewerEl.style.setProperty('--bd', clamp(VT.bd, 0, 1).toFixed(3));
+}
+const svX = new Spring(0, v => { VT.tx = v; renderV(); }, .3);
+const svY = new Spring(0, v => { VT.ty = v; renderV(); }, .3);
+const svS = new Spring(1, v => { VT.sc = v; renderV(); }, .001);
+const svB = new Spring(0, v => { VT.bd = v; renderV(); }, .002);
+const vSprings = [svX, svY, svS, svB];
+function syncV(){ svX.x = VT.tx; svY.x = VT.ty; svS.x = VT.sc; svB.x = VT.bd; }
+function stopV(){ vSprings.forEach(s => s.stop()); }
+// Position des Vorschaubilds relativ zum großen Bild
+function thumbPose(){
+  const p = V.list[V.i], img = curImg(); if (!p || !img) return null;
+  const src = [...document.querySelectorAll(`.ph[data-id="${p.id}"]`)].find(el => {
+    const r = el.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight && !viewerEl.contains(el);
+  });
+  if (!src) return null;
+  const saved = img.style.transform; img.style.transform = 'none';
+  const f = img.getBoundingClientRect(); img.style.transform = saved;
+  if (!f.width) return null;
+  const r = src.getBoundingClientRect();
+  return { tx:(r.left + r.width / 2) - (f.left + f.width / 2), ty:(r.top + r.height / 2) - (f.top + f.height / 2), sc:Math.max(r.width / f.width, r.height / f.height) };
+}
 async function openViewer(list, idx){
+  stopV();
   V = { list, i:Math.max(0, idx) };
-  const tr = $('#viewerTrack');
-  tr.innerHTML = list.map(p => `<figure><img data-p="${esc(p.path)}" alt=""></figure>`).join('');
-  $('#viewer').classList.remove('hidden');
-  requestAnimationFrame(() => { tr.scrollLeft = V.i * tr.clientWidth; updViewer(); });
-  try { const urls = await api.urls(list.map(p => p.path)); tr.querySelectorAll('img').forEach(i => { i.src = urls[i.dataset.p] || ''; }); } catch (e){ toast('Fotos konnten nicht geladen werden'); }
+  trackEl.innerHTML = list.map(p => `<figure><img alt=""></figure>`).join('');
+  viewerEl.classList.remove('immersive');
+  Object.assign(VT, { tx:0, ty:0, sc:1, bd:0 }); renderV();
+  viewerEl.classList.remove('hidden');
+  trackEl.scrollLeft = V.i * trackEl.clientWidth; updViewer();
+  const imgs = [...trackEl.querySelectorAll('img')];
+  try {
+    // erst das (schon geladene) Vorschaubild zeigen, dann das große Foto nachladen
+    const thumbs = await api.urls(list.map(p => p.thumb_path));
+    imgs.forEach((im, i) => { im.src = thumbs[list[i].thumb_path] || ''; });
+    const cur = imgs[V.i];
+    if (cur && !cur.complete) await Promise.race([new Promise(r => { cur.onload = cur.onerror = r; }), new Promise(r => setTimeout(r, 350))]);
+  } catch {}
+  const pose = thumbPose() || { tx:0, ty:40, sc:.92 };
+  Object.assign(VT, pose, { bd:0 }); renderV(); syncV();
+  svX.to(0, { response:.4 }); svY.to(0, { response:.4 }); svS.to(1, { response:.4 }); svB.to(1, { response:.35 });
+  try {
+    const full = await api.urls(list.map(p => p.path));
+    imgs.forEach((im, i) => { const u = full[list[i].path]; if (!u) return; const pre = new Image(); pre.onload = () => { im.src = u; }; pre.src = u; });
+  } catch { toast('Fotos konnten nicht geladen werden'); }
+}
+function closeViewer(v = { x:0, y:0 }){
+  stopV(); syncV();
+  const done = () => { viewerEl.classList.add('hidden'); trackEl.innerHTML = ''; };
+  const pose = thumbPose();
+  if (pose){
+    svX.to(pose.tx, { response:.38, velocity:v.x }); svY.to(pose.ty, { response:.38, velocity:v.y });
+    svS.to(pose.sc, { response:.38 }); svB.to(0, { response:.3 }, done);
+  } else {
+    const dir = (v.y || VT.ty) >= 0 ? 1 : -1;
+    svY.to(dir * innerHeight, { response:.35, velocity:v.y }); svB.to(0, { response:.3 }, done);
+  }
 }
 function updViewer(){
   const p = V.list[V.i]; if (!p) return;
   const c = S.byCode[p.country_code];
-  $('#viewerCount').textContent = `${V.i + 1} / ${V.list.length}`;
-  $('#viewerCap').innerHTML = `${flag(p.country_code)} ${esc(c ? c.n : '')}<br>${avatar(p.uploaded_by)}von ${esc(userName(p.uploaded_by))}${p.created_at ? ' · ' + fmtDay.format(new Date(p.created_at)) : ''}`;
+  $('#viewerCount').textContent = `${V.i + 1} von ${V.list.length}`;
+  $('#viewerCap').innerHTML = `<b>${flag(p.country_code)} ${esc(c ? c.n : '')}</b><span>${avatar(p.uploaded_by)}${esc(userName(p.uploaded_by))}${p.created_at ? ' · ' + fmtDay.format(new Date(p.created_at)) : ''}</span>`;
   fillImgs($('#viewerCap'));
 }
-$('#viewerTrack').addEventListener('scroll', debounce(() => { const tr = $('#viewerTrack'); V.i = Math.round(tr.scrollLeft / tr.clientWidth); updViewer(); }, 60));
-$('#viewerClose').onclick = () => { $('#viewer').classList.add('hidden'); $('#viewerTrack').innerHTML = ''; };
+trackEl.addEventListener('scroll', debounce(() => {
+  const i = Math.round(trackEl.scrollLeft / trackEl.clientWidth);
+  if (i !== V.i){ trackEl.querySelectorAll('img').forEach(im => im.style.transform = ''); V.i = i; updViewer(); }
+}, 60));
+(() => {
+  const vt = velocityTracker(); let d = null;
+  trackEl.addEventListener('touchstart', e => {
+    if (e.touches.length > 1){ d = null; return; }
+    const t = e.touches[0];
+    d = { x0:t.clientX, y0:t.clientY, t0:Date.now(), decided:false, active:false, moved:false };
+    vt.reset(); vt.add(t.clientX, t.clientY);
+    if (vSprings.some(s => s.running)){ stopV(); d.decided = d.active = true; } // mitten im Schließen wieder gegriffen
+    d.sx = VT.tx; d.sy = VT.ty;
+  }, { passive:true });
+  trackEl.addEventListener('touchmove', e => {
+    if (!d) return;
+    const t = e.touches[0], dx = t.clientX - d.x0, dy = t.clientY - d.y0;
+    if (Math.hypot(dx, dy) > 10) d.moved = true;
+    if (!d.decided && d.moved){ d.decided = true; d.active = Math.abs(dy) > Math.abs(dx) * 1.2; }
+    if (!d.active) return;
+    e.preventDefault();
+    VT.tx = d.sx + dx; VT.ty = d.sy + dy;
+    VT.sc = 1 - Math.min(.3, Math.abs(VT.ty) / innerHeight * .6);
+    VT.bd = clamp(1 - Math.abs(VT.ty) / (innerHeight * .45), 0, 1);
+    renderV(); vt.add(t.clientX, t.clientY);
+  }, { passive:false });
+  const end = () => {
+    if (!d) return; const was = d; d = null;
+    if (!was.moved && !was.active && Date.now() - was.t0 < 350){ viewerEl.classList.toggle('immersive'); return; }
+    if (!was.active) return;
+    syncV();
+    const v = vt.get(), proj = VT.ty + project(v.y);
+    if (Math.abs(proj) > 150) closeViewer(v);
+    else {
+      const damping = Math.hypot(v.x, v.y) > 300 ? .8 : 1;
+      svX.to(0, { response:.32, damping, velocity:v.x }); svY.to(0, { response:.32, damping, velocity:v.y });
+      svS.to(1, { response:.32 }); svB.to(1, { response:.3 });
+    }
+  };
+  trackEl.addEventListener('touchend', end);
+  trackEl.addEventListener('touchcancel', end);
+})();
+$('#viewerClose').onclick = () => closeViewer();
 $('#viewerDel').onclick = async () => {
-  const p = V.list[V.i]; if (!p || !confirm('Dieses Foto für euch beide löschen?')) return;
+  const p = V.list[V.i]; if (!p || !confirm('Dieses Foto für euch beide löschen? Das lässt sich nicht rückgängig machen.')) return;
   try {
     await api.deletePhoto(p); S.photos = S.photos.filter(x => x.id !== p.id);
-    $('#viewerClose').onclick(); renderAll(); toast('Foto gelöscht'); reload().catch(() => {});
+    stopV(); viewerEl.classList.add('hidden'); trackEl.innerHTML = '';
+    renderAll(); toast('Foto gelöscht'); reload().catch(() => {});
   } catch (e){ toast('Fehler: ' + (e.message || e)); }
 };
 
@@ -605,7 +860,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 4</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 5</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
