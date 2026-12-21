@@ -4,6 +4,7 @@
 :root{
   --bg:#ffffff; --bg2:#f5f5f7; --fill:#f2f2f7; --fill-press:#e5e5ea;
   --sep:rgba(60,60,67,.16); --text:#1d1d1f; --muted:#6e6e73; --tert:#8e8e93;
+  --blue:#007aff; --blue-press:#0062cc; --blue-tint:rgba(0,122,255,.1);
   --gold:#d9b45a; --gold-ink:#8a6414; --rose:#d63a72; --red:#e0362c; --green:#1f9d6b;
   --ocean:#eaf0f6;
   --mat:rgba(255,255,255,.72); --mat-strong:rgba(255,255,255,.86);
@@ -41,22 +42,42 @@ h3{letter-spacing:-.02em}
 .login-box p{margin:.4rem 0 2rem}
 .login-box form{display:flex;flex-direction:column;gap:.75rem}
 .login-box input{background:var(--fill);border:1.5px solid transparent;border-radius:.875rem;padding:.9rem 1rem;font-size:1.0625rem;outline:none;-webkit-appearance:none;transition:border-color .15s,background-color .15s}
-.login-box input:focus{border-color:var(--gold);background:#fff}
+.login-box input:focus{border-color:var(--blue);background:#fff}
 .logo-globe{width:5.5rem;height:5.5rem;margin:0 auto;border-radius:50%;
   background:radial-gradient(circle at 32% 28%,#fff8dc 0,#f2d98b 20%,#d9b45a 50%,#a77a24 100%);
   box-shadow:0 .75rem 2rem rgba(184,138,46,.28),inset -.5rem -.6rem 1.2rem rgba(0,0,0,.14)}
 .err{color:var(--red);min-height:1.25rem;margin:.25rem 0 0!important;font-size:.875rem;letter-spacing:0}
 
-/* ---------- Buttons ---------- */
-.btn{display:flex;align-items:center;justify-content:center;gap:.5rem;border-radius:.875rem;padding:.9rem 1.1rem;font-size:1.0625rem;font-weight:600;background:var(--fill);width:100%}
+/* ---------- Buttons (klassisches Apple-Blau) ---------- */
+.btn{display:flex;align-items:center;justify-content:center;gap:.5rem;border-radius:.875rem;padding:.9rem 1.1rem;font-size:1.0625rem;font-weight:600;background:var(--fill);color:var(--blue);width:100%}
 .btn:active{background:var(--fill-press)}
-.btn.gold{background:linear-gradient(135deg,#f6e3a1,#d9b45a 45%,#f2d98b 70%,#c0922f);color:#3a2a06;box-shadow:0 .35rem 1rem rgba(184,138,46,.25)}
-.btn.ghost{background:var(--fill)}
-.btn.rose{background:rgba(214,58,114,.1);color:var(--rose)}
+.btn.primary{background:var(--blue);color:#fff}
+.btn.primary:active{background:var(--blue-press)}
+.btn.tinted{background:var(--blue-tint);color:var(--blue)}
+.btn.tinted:active{background:rgba(0,122,255,.18)}
+.btn.plain{background:transparent;color:var(--blue);font-weight:500}
+.btn.plain:active{background:var(--blue-tint)}
 .btn.danger{background:transparent;color:var(--red);font-weight:500}
 .btn.danger:active{background:rgba(224,54,44,.08)}
-.btn[disabled]{opacity:.5}
-.text-btn{font-size:1.0625rem;font-weight:600;color:var(--gold-ink);padding:.4rem .2rem}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.text-btn{font-size:1.0625rem;font-weight:600;color:var(--blue);padding:.4rem .2rem}
+
+/* Datumszeile: das echte Monatsfeld liegt unsichtbar darüber → Tippen öffnet das iOS-Rad */
+.date-row{position:relative;display:flex;align-items:center;gap:.6rem;background:var(--bg2);border-radius:.875rem;padding:.85rem 1rem;margin-bottom:.6rem;cursor:pointer;transition:background-color .12s}
+.date-row:active{background:var(--fill-press)}
+.date-row .dl{font-size:1.0625rem}
+.date-row .dv{flex:1;text-align:right;font-size:1.0625rem;color:var(--muted)}
+.date-row .dv.empty{color:var(--blue)}
+.date-row .chev{color:var(--tert);font-size:1.25rem;line-height:1}
+.date-row input{position:absolute;inset:0;width:100%;height:100%;opacity:0;-webkit-appearance:none;appearance:none;border:0;cursor:pointer;font-size:16px}
+.date-row.big{background:#fff;box-shadow:0 .2rem .8rem rgba(0,0,0,.06);margin-bottom:.4rem}
+.date-row.big .dv{text-align:left;font-size:1.125rem;font-weight:600;color:var(--text)}
+.date-row.big .dv.empty{color:var(--blue);font-weight:500}
+.overlay.finished{justify-content:flex-start;padding-top:calc(var(--sat) + 3.5rem)}
+.overlay.finished .scratch-stage{width:min(64vw,36vh);height:min(64vw,36vh)}
+.overlay.finished .progress,.overlay.finished .scratch-hint{display:none}
+.scratch-stage{transition:width .45s cubic-bezier(.2,.9,.3,1),height .45s cubic-bezier(.2,.9,.3,1)}
+.done-msg .ask{margin:0 0 .1rem;font-size:.8125rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;text-align:center}
 
 /* ---------- Kopfzeile & Materialien ---------- */
 #main{min-height:100%;padding-bottom:calc(var(--sab) + 5rem)}
@@ -147,7 +168,7 @@ body.mapmode .top::after{display:none}
   box-shadow:0 -.5px 0 var(--sep)}
 .tabbar button{display:flex;flex-direction:column;align-items:center;gap:.15rem;font-size:.6875rem;font-weight:500;color:var(--tert);padding:.25rem 1.8rem;letter-spacing:.01em}
 .tabbar button svg{width:1.6rem;height:1.6rem}
-.tabbar button.on{color:var(--gold-ink)}
+.tabbar button.on{color:var(--blue)}
 
 /* ---------- Bottom Sheet (Position per Feder aus JS) ---------- */
 .sheet-bg{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.22);opacity:0}
@@ -167,7 +188,7 @@ body.mapmode .top::after{display:none}
 .field input::-webkit-date-and-time-value{text-align:left}
 .gal-head{display:flex;align-items:center;justify-content:space-between;margin:1.2rem 0 .6rem}
 .gal-head h2{margin:0}
-.add-btn{color:var(--gold-ink);font-weight:600;font-size:.9375rem}
+.add-btn{color:var(--blue);font-weight:600;font-size:.9375rem}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;border-radius:.875rem;overflow:hidden}
 .ph{position:relative;aspect-ratio:1;background:var(--fill);overflow:hidden;border-radius:2px;display:block}
 .strip .ph{border-radius:.875rem}
@@ -199,7 +220,7 @@ body.mapmode .top::after{display:none}
 .album .ov b{display:block;font-size:.9375rem;letter-spacing:-.01em}
 .album .ov small{font-size:.75rem;color:rgba(255,255,255,.85);letter-spacing:0}
 .album-head{display:flex;align-items:center;gap:.6rem;margin:.25rem 0 1rem}
-.album-head .back{width:2.25rem;height:2.25rem;border-radius:50%;background:var(--fill);font-size:1.4rem;display:grid;place-items:center;line-height:1}
+.album-head .back{width:2.25rem;height:2.25rem;border-radius:50%;background:var(--blue-tint);color:var(--blue);font-size:1.4rem;display:grid;place-items:center;line-height:1}
 .album-head .t{flex:1;min-width:0}
 .album-head .t b{display:block;font-size:1.35rem;letter-spacing:-.025em;line-height:1.2}
 .album-head .t small{color:var(--muted);font-size:.8125rem;letter-spacing:0}
@@ -217,7 +238,7 @@ body.mapmode .top::after{display:none}
 .progress{width:min(60vw,260px);height:.375rem;border-radius:.2rem;background:var(--fill-press);margin:1.4rem 0 .6rem;overflow:hidden}
 #scratchBar{height:100%;width:0;background:linear-gradient(90deg,#d9b45a,#f2d98b);transition:width .15s}
 .scratch-hint{color:var(--muted);font-size:.875rem;margin:0;letter-spacing:0}
-.scratch-hint u{color:var(--gold-ink);text-decoration:none;font-weight:600}
+.scratch-hint u{color:var(--blue);text-decoration:none;font-weight:600}
 .flake{position:fixed;z-index:61;width:5px;height:5px;border-radius:1px;pointer-events:none;background:#e6c56f;animation:fall .9s ease-in forwards}
 @keyframes fall{to{transform:translate(var(--dx),120px) rotate(300deg);opacity:0}}
 .done-msg{position:absolute;bottom:calc(var(--sab) + 1.8rem);left:1.25rem;right:1.25rem;display:flex;flex-direction:column;gap:.6rem;animation:rise .45s cubic-bezier(.2,.9,.3,1)}
@@ -247,7 +268,7 @@ body.mapmode .top::after{display:none}
   font-size:.875rem;font-weight:500;box-shadow:0 .5rem 1.8rem rgba(0,0,0,.2);white-space:nowrap;letter-spacing:0;
   opacity:0;transform:translate(-50%,-.8rem) scale(.96);transition:opacity .2s,transform .3s cubic-bezier(.2,.9,.3,1)}
 .toast.show{opacity:1;transform:translate(-50%,0) scale(1)}
-.toast button{color:#f2d98b;font-weight:600}
+.toast button{color:#0a84ff;font-weight:600}
 #confetti{position:fixed;inset:0;pointer-events:none;z-index:70;overflow:hidden}
 .cf{position:absolute;top:-12px;width:8px;height:12px;border-radius:2px;animation:drop linear forwards}
 @keyframes drop{to{transform:translate(var(--dx),110vh) rotate(var(--r))}}
@@ -265,7 +286,7 @@ body.mapmode .top::after{display:none}
   .toast{background:#1e1e20}
 }
 @media (prefers-contrast:more){
-  :root{--muted:#3a3a3c;--tert:#48484a;--sep:rgba(0,0,0,.4);--gold-ink:#6b4a00}
+  :root{--muted:#3a3a3c;--tert:#48484a;--sep:rgba(0,0,0,.4);--gold-ink:#6b4a00;--blue:#0040dd;--blue-press:#0030aa}
   .stat-tile,.map-btn,.sheet,.toast{border:1px solid rgba(0,0,0,.35)}
   #mapG path{stroke:#6b4a00}
 }

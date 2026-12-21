@@ -541,18 +541,19 @@ function openCountry(code){
 function renderCountry(code){
   const c = S.byCode[code], st = status(code), row = S.countries[code] || {};
   const body = $('#sheetBody');
-  const sub = [CONT[c.k], st === 'visited' ? 'Bereist' : st === 'wish' ? 'Auf der Wunschliste' : 'Noch nicht bereist'].filter(Boolean).join(' · ');
+  const sub = [CONT[c.k], st === 'visited' ? (row.visited_on ? `Bereist im ${monthLabel(row.visited_on)}` : 'Bereist') : st === 'wish' ? 'Auf der Wunschliste' : 'Noch nicht bereist'].filter(Boolean).join(' · ');
   let html = `<div class="sh-head"><span class="flag">${flag(code)}</span><div><h3>${esc(c.n)}</h3><p>${esc(sub)}</p></div></div>`;
   if (st !== 'visited'){
     html += `<div class="stack">
-      <button class="btn gold" id="bScratch">✨ Freirubbeln</button>
-      <button class="btn rose" id="bWish">${st === 'wish' ? 'Von der Wunschliste nehmen' : '♡ Auf die Wunschliste'}</button>
+      <button class="btn primary" id="bScratch">✨ Freirubbeln</button>
+      <button class="btn tinted" id="bWish">${st === 'wish' ? 'Von der Wunschliste nehmen' : '♡ Auf die Wunschliste'}</button>
     </div>`;
   } else {
     const ph = photosOf(code);
     html += `
-      <div class="field"><label>Wann wart ihr dort?</label><input type="month" id="fMonth" value="${esc((row.visited_on || '').slice(0, 7))}"></div>
-      <div class="field"><label>Notiz</label><textarea id="fNote" rows="2" placeholder="z. B. Roadtrip mit dem Mietwagen …">${esc(row.note || '')}</textarea></div>
+      <label class="date-row"><span class="dl">Bereist</span>
+        <span class="dv ${row.visited_on ? '' : 'empty'}">${row.visited_on ? esc(monthLabel(row.visited_on)) : 'Datum hinzufügen'}</span><span class="chev">›</span>
+        <input type="month" id="fMonth" value="${esc((row.visited_on || '').slice(0, 7))}" aria-label="Wann wart ihr dort?"></label>
       <div class="gal-head"><h2>Fotos${ph.length ? ` (${ph.length})` : ''}</h2><button class="add-btn" id="bAdd">+ Hinzufügen</button></div>
       ${ph.length ? `<div class="grid">${ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt="">${avatar(p.uploaded_by)}</button>`).join('')}</div>`
         : `<div class="gal-empty">Noch keine Fotos.<br>Füge eure ersten Erinnerungen hinzu.</div>`}
@@ -572,11 +573,8 @@ function renderCountry(code){
     };
   } else {
     $('#fMonth').onchange = async e => {
-      const v = e.target.value; try { await api.upsertCountry({ code, status:'visited', visited_on:v ? v + '-01' : null, note:row.note ?? null }); await reload(); } catch (err){ toast('Fehler beim Speichern'); }
+      const v = e.target.value; e.target.blur(); try { await api.upsertCountry({ code, status:'visited', visited_on:v ? v + '-01' : null }); await reload(); toast(v ? `Gespeichert: ${monthLabel(v + '-01')}` : 'Datum entfernt'); } catch (err){ toast('Fehler beim Speichern'); }
     };
-    const saveNote = debounce(async v => { try { await api.upsertCountry({ code, status:'visited', visited_on:S.countries[code]?.visited_on ?? null, note:v || null }); S.countries[code].note = v; } catch { toast('Fehler beim Speichern'); } }, 700);
-    $('#fNote').oninput = e => saveNote(e.target.value);
-    $('#fNote').onblur = () => reload().catch(() => {});
     $('#bAdd').onclick = () => { S.uploadCode = code; $('#fileInput').value = ''; $('#fileInput').click(); };
     body.querySelectorAll('.grid .ph').forEach(b => b.onclick = () => { const list = photosOf(code); openViewer(list, list.findIndex(p => p.id === b.dataset.id)); });
     fillImgs(body);
@@ -584,7 +582,7 @@ function renderCountry(code){
       const n = photosOf(code).length, prev = { ...row };
       // Nur mit Fotos ist es endgültig → dann nachfragen; sonst einfach rückgängig machbar
       if (n && !confirm(`${c.n} zurücksetzen? Dabei werden auch ${n} ${n === 1 ? 'Foto' : 'Fotos'} endgültig gelöscht.`)) return;
-      const undo = async () => { try { await api.upsertCountry({ code, status:'visited', visited_on:prev.visited_on ?? null, note:prev.note ?? null }); await reload(); openCountry(code); } catch {} };
+      const undo = async () => { try { await api.upsertCountry({ code, status:'visited', visited_on:prev.visited_on ?? null }); await reload(); openCountry(code); } catch {} };
       try { for (const p of photosOf(code)) await api.deletePhoto(p); await api.deleteCountry(code); await reload(); toast(`${c.n} zurückgesetzt`, 2500, n ? null : { label:'Rückgängig', fn:undo }); }
       catch (e){ toast('Fehler: ' + (e.message || e)); }
     };
@@ -600,7 +598,7 @@ function scratch(code){
   $('#scratchHint').textContent = 'Mit dem Finger freirubbeln';
   $('#scratchBar').style.width = '0';
   ov.querySelector('.done-msg')?.remove();
-  ov.classList.remove('hidden');
+  ov.classList.remove('hidden', 'finished');
   cv.style.opacity = '1';
   if (!spScratch.running) spScratch.set(0);
   spScratch.to(1, { response:.4, damping:1 });
@@ -641,16 +639,33 @@ function scratch(code){
   const finish = async () => {
     if (done) return; done = true; clearTimeout(revealT);
     cv.style.opacity = '0'; $('#scratchBar').style.width = '100%';
+    ov.classList.add('finished');
     confetti();
     $('#scratchTitle').textContent = `${flag(code)} ${c.n} freigerubbelt!`;
     $('#scratchHint').textContent = '';
-    try { await api.upsertCountry({ code, status:'visited', visited_on:null, note:null }); await reload(); }
+    try { await api.upsertCountry({ code, status:'visited', visited_on:null }); await reload(); }
     catch (e){ toast('Speichern fehlgeschlagen: ' + (e.message || e), 4000); }
     const m = document.createElement('div'); m.className = 'done-msg';
-    m.innerHTML = `<button class="btn gold" id="dPhotos">Fotos hinzufügen</button><button class="btn ghost" id="dOk">Fertig</button>`;
+    m.innerHTML = `
+      <p class="ask">Wann wart ihr dort?</p>
+      <label class="date-row big"><span class="dv empty" id="dLabel">Monat auswählen</span><span class="chev">›</span>
+        <input type="month" id="dMonth" aria-label="Wann wart ihr dort?"></label>
+      <button class="btn primary" id="dSave" disabled>Speichern</button>
+      <button class="btn plain" id="dSkip">Später</button>`;
     ov.appendChild(m);
-    $('#dPhotos').onclick = () => { closeScratch(); openCountry(code); S.uploadCode = code; $('#fileInput').value = ''; $('#fileInput').click(); };
-    $('#dOk').onclick = () => { closeScratch(); openCountry(code); };
+    $('#dMonth').onchange = e => {
+      const v = e.target.value;
+      $('#dLabel').textContent = v ? monthLabel(v + '-01') : 'Monat auswählen';
+      $('#dLabel').classList.toggle('empty', !v); $('#dSave').disabled = !v;
+    };
+    $('#dSave').onclick = async () => {
+      const v = $('#dMonth').value; if (!v) return;
+      $('#dSave').disabled = true;
+      try { await api.upsertCountry({ code, status:'visited', visited_on:v + '-01' }); await reload(); }
+      catch (e){ toast('Datum konnte nicht gespeichert werden'); }
+      closeScratch(); openCountry(code);
+    };
+    $('#dSkip').onclick = () => { closeScratch(); openCountry(code); };
   };
   cv.onpointerdown = e => { if (done) return; cv.setPointerCapture(e.pointerId); last = pt(e); ctx.beginPath(); ctx.arc(last.x, last.y, ctx.lineWidth / 2, 0, 7); ctx.fill(); };
   cv.onpointermove = e => {
@@ -874,7 +889,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 6</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 7</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
