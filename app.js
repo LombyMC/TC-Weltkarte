@@ -215,6 +215,7 @@ function paintMap(){
     p.style.fill = st === 'visited' ? colorFor(c.c) : '';
     p.classList.toggle('sel', S.sheet?.code === c.c);
   }
+  if (typeof requestDraw === 'function') requestDraw();
 }
 
 // Pan & Zoom – folgt dem Finger 1:1, läuft mit Schwung aus, federt an den Rändern zurück
@@ -328,12 +329,256 @@ function ptrEnd(e){
 svg.addEventListener('pointerup', ptrEnd);
 svg.addEventListener('pointercancel', ptrEnd);
 svg.addEventListener('wheel', e => { e.preventDefault(); stopPZ(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0022)); applyPZ(); }, { passive:false });
-$('#btnReset').onclick = () => { // wechselt zwischen ganzer Welt und normaler Ansicht
+$('#btnReset').onclick = () => { // wechselt zwischen ganzer Welt und Europa
+  if (G.mode === 'globe'){ if (spMorph.running) return; const eu = europeGlobe(); animateGlobe(G.R > (rMin() + eu.R) / 2 ? wholeGlobe() : eu, .7); return; }
   const mk = minK();
   if (PZ.k > mk * 1.05) animateView(mk, 500 * (1 - mk), 260 * (1 - mk), { response:.5 });
   else { const v = europeView(); animateView(v.k, v.x, v.y, { response:.5 }); }
 };
 window.addEventListener('resize', () => requestAnimationFrame(applyPZ));
+
+/* ================= 3D-Globus ================= */
+// Canvas-Kugel (d3-geo, orthografisch). Drehen folgt dem Finger 1:1 und läuft mit Schwung aus,
+// Zoomen mit zwei Fingern federt an den Grenzen zurück. Der Umschalter verwandelt die flache
+// Karte über eine Projektions-Morph-Animation in die Kugel – ausgehend vom aktuellen Ausschnitt.
+const globeCv = $('#globe'), gctx = globeCv.getContext('2d');
+const G = { mode:'globe', t:1, rot:[-15, -48], R:300, cx:0, cy:0, W:0, H:0, dpr:1, low:[], high:[], ready:false,
+  raf:0, moving:false, A:null, ptrs:new Map(), vel:[0, 0], spinRaf:0 };
+const GRAT = window.d3 ? d3.geoGraticule10() : null;
+let BASE = null; // flache Basisprojektion (identisch zur SVG-Karte)
+const EU_OUTLINE = (() => { const pts = []; for (let l = -10; l <= 40; l += 5){ pts.push([l, 36], [l, 70]); } for (let p = 36; p <= 70; p += 4){ pts.push([-10, p], [40, p]); } return pts; })();
+function initGlobe(t110, t50){
+  const conv = t => topojson.feature(t, t.objects.countries).features.map(f => { f.c = f.properties.c || ''; return f; });
+  G.low = conv(t110); G.high = conv(t50);
+  G.high.forEach(f => { f.bb = d3.geoBounds(f); });
+  BASE = d3.geoNaturalEarth1().rotate([-10, 0]).fitExtent([[5, 5], [995, 515]], { type:'Sphere' });
+  G.ready = true;
+}
+function usable(){
+  const r = mapCard.getBoundingClientRect();
+  const top = Math.max(r.top, ($('.top')?.getBoundingClientRect().bottom || 0)) + 6;
+  const tile = $('#statTile').getBoundingClientRect();
+  const bottom = (tile.height ? tile.top : r.bottom) - 6;
+  return { left:r.left, top, right:r.right, bottom, cx:r.left + r.width / 2, cy:(top + bottom) / 2, r };
+}
+function resizeGlobe(){
+  const r = mapCard.getBoundingClientRect(); if (!r.width) return;
+  G.dpr = Math.min(window.devicePixelRatio || 1, 2); G.W = r.width; G.H = r.height;
+  globeCv.width = Math.round(G.W * G.dpr); globeCv.height = Math.round(G.H * G.dpr);
+  const u = usable(); G.cx = u.cx - r.left; G.cy = u.cy - r.top;
+  G.gold = null; requestDraw();
+}
+const rMin = () => { const u = usable(); return Math.min(u.right - u.left, u.bottom - u.top) * .44; };
+const rMax = () => rMin() * 40;
+function europeGlobe(){
+  const u = usable(), rot = [-15, -52];
+  const p = d3.geoOrthographic().rotate(rot).scale(1).translate([0, 0]);
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  EU_OUTLINE.forEach(q => { const [x, y] = p(q); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+  const R = Math.min((u.right - u.left - 24) / (x1 - x0), (u.bottom - u.top - 16) / (y1 - y0));
+  return { rot, R };
+}
+function wholeGlobe(){ return { rot:[G.rot[0], -25], R:rMin() }; }
+// Parameter der flachen Karte so, wie sie gerade auf dem Bildschirm liegt
+function flatParams(){
+  const m = ctm(), r = mapCard.getBoundingClientRect(), bt = BASE.translate();
+  return { rot:[-10, 0], scale:BASE.scale() * m.a * PZ.k,
+    tr:[m.e - r.left + m.a * (PZ.x + PZ.k * bt[0]), m.f - r.top + m.a * (PZ.y + PZ.k * bt[1])] };
+}
+const wrap180 = d => ((d % 360) + 540) % 360 - 180;
+const NE = window.d3 && d3.geoNaturalEarth1Raw, OR = window.d3 && d3.geoOrthographicRaw;
+function globeProj(){ return d3.geoOrthographic().rotate(G.rot).scale(G.R).translate([G.cx, G.cy]).clipAngle(90).precision(.6); }
+function currentProj(){
+  const t = G.t;
+  if (t >= .999 || !G.A) return globeProj();
+  const A = G.A, tt = Math.max(0, t);
+  const raw = (l, p) => { const a = NE(l, p), b = OR(l, p); return [a[0] + (b[0] - a[0]) * tt, a[1] + (b[1] - a[1]) * tt]; };
+  const p = d3.geoProjection(raw)
+    .rotate([A.rot[0] + wrap180(G.rot[0] - A.rot[0]) * tt, A.rot[1] + (G.rot[1] - A.rot[1]) * tt])
+    .scale(A.scale * Math.pow(G.R / A.scale, tt) * (1 - .35 * Math.sin(Math.PI * tt)))
+    .translate([A.tr[0] + (G.cx - A.tr[0]) * tt, A.tr[1] + (G.cy - A.tr[1]) * tt])
+    .precision(.8);
+  if (tt > .02) p.clipAngle(Math.max(90, 180 - 90 * tt));
+  return p;
+}
+const mix = (a, b, t) => { const pa = a.match(/\w\w/g).map(h => parseInt(h, 16)), pb = b.match(/\w\w/g).map(h => parseInt(h, 16)); return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`; };
+function goldFill(){
+  if (G.gold) return G.gold;
+  const g = gctx.createLinearGradient(0, 0, G.W, G.H);
+  const st = ['#f6e3a1', '#d9b45a', '#f2d98b', '#c0922f'];
+  for (let i = 0; i <= 12; i++) g.addColorStop(i / 12, st[i % 4]);
+  const pc = document.createElement('canvas'); pc.width = pc.height = 8;
+  const px = pc.getContext('2d'); px.fillStyle = '#e2c26e'; px.fillRect(0, 0, 8, 8);
+  px.strokeStyle = '#ff7aa8'; px.lineWidth = 3; px.beginPath(); px.moveTo(-2, 10); px.lineTo(10, -2); px.moveTo(6, 10); px.lineTo(10, 6); px.moveTo(-2, 2); px.lineTo(2, -2); px.stroke();
+  G.wish = gctx.createPattern(pc, 'repeat');
+  return (G.gold = g);
+}
+function requestDraw(){ if (!G.raf && G.ready) G.raf = requestAnimationFrame(drawGlobe); }
+function drawGlobe(){
+  G.raf = 0;
+  if (G.mode === 'flat' && !spMorph.running) return;
+  if (!G.W) resizeGlobe();
+  const ctx = gctx, t = clamp(G.t, 0, 1);
+  ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
+  ctx.fillStyle = mix('eaf0f6', 'f3f5f9', t); ctx.fillRect(0, 0, G.W, G.H);
+  const p = currentProj(), path = d3.geoPath(p, ctx);
+  const R = p.scale(), [tx, ty] = p.translate();
+  if (t > .3){ // Atmosphäre
+    const a = Math.pow((t - .3) / .7, 2);
+    const g = ctx.createRadialGradient(tx, ty, R * .96, tx, ty, R * 1.12);
+    g.addColorStop(0, `rgba(120,165,230,${.35 * a})`); g.addColorStop(1, 'rgba(120,165,230,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(tx, ty, R * 1.12, 0, 7); ctx.fill();
+  }
+  ctx.beginPath(); path({ type:'Sphere' }); ctx.fillStyle = mix('eaf0f6', 'd3e2f1', t); ctx.fill();
+  if (t > .05 && GRAT){ ctx.beginPath(); path(GRAT); ctx.strokeStyle = `rgba(70,100,150,${.1 * t})`; ctx.lineWidth = .5; ctx.stroke(); }
+  const feats = (G.moving || spMorph.running) ? G.low : G.high;
+  const groups = new Map(), gold = goldFill();
+  for (const f of feats){
+    const st = f.c ? status(f.c) : null;
+    const key = f.c === 'AQ' ? '#f4f6f9' : st === 'visited' ? colorFor(f.c) : st === 'wish' ? 'wish' : 'gold';
+    (groups.get(key) || groups.set(key, []).get(key)).push(f);
+  }
+  for (const [key, list] of groups){
+    ctx.beginPath(); list.forEach(f => path(f));
+    ctx.fillStyle = key === 'gold' ? gold : key === 'wish' ? G.wish : key; ctx.fill();
+  }
+  ctx.beginPath(); feats.forEach(f => path(f));
+  ctx.strokeStyle = 'rgba(150,115,45,.75)'; ctx.lineWidth = .5; ctx.stroke();
+  const sel = S.sheet?.code;
+  if (sel){ ctx.beginPath(); feats.filter(f => f.c === sel).forEach(f => path(f)); ctx.strokeStyle = '#1d1d1f'; ctx.lineWidth = 1.6; ctx.stroke(); }
+  if (t > .05){ // Licht & Schatten → räumliche Kugel
+    ctx.save(); ctx.beginPath(); path({ type:'Sphere' }); ctx.clip();
+    const g = ctx.createRadialGradient(tx - R * .35, ty - R * .4, R * .05, tx, ty, R * 1.05);
+    g.addColorStop(0, `rgba(255,255,255,${.38 * t})`); g.addColorStop(.45, 'rgba(255,255,255,0)');
+    g.addColorStop(.85, `rgba(20,40,80,${.08 * t})`); g.addColorStop(1, `rgba(20,40,80,${.22 * t})`);
+    ctx.fillStyle = g; ctx.fillRect(tx - R * 1.1, ty - R * 1.1, R * 2.2, R * 2.2);
+    ctx.restore();
+  }
+}
+// --- Gesten auf dem Globus ---
+const vtG = velocityTracker();
+const spR = new Spring(300, v => { G.R = v; requestDraw(); }, .2);
+const spRot0 = new Spring(0, v => { G.rot[0] = v; requestDraw(); }, .01);
+const spRot1 = new Spring(0, v => { G.rot[1] = v; requestDraw(); }, .01);
+function stopGlobe(){ cancelAnimationFrame(G.spinRaf); G.spinRaf = 0; spR.stop(); spRot0.stop(); spRot1.stop(); }
+function settleDetail(){ if (!G.spinRaf && !spR.running && !spRot0.running && !spRot1.running && !G.ptrs.size){ G.moving = false; requestDraw(); } }
+function animateGlobe(target, response = .6){
+  stopGlobe(); G.moving = true;
+  spRot0.x = G.rot[0]; spRot1.x = G.rot[1]; spR.x = G.R;
+  spRot0.to(G.rot[0] + wrap180(target.rot[0] - G.rot[0]), { response }, settleDetail);
+  spRot1.to(target.rot[1], { response }, settleDetail);
+  spR.to(target.R, { response }, settleDetail);
+}
+const degPerPx = () => 180 / (Math.PI * G.R);
+function spin(vx, vy){ // Schwung: exponentielles Auslaufen wie beim Scrollen (Rate 0.998/ms)
+  if (REDUCED.matches){ settleDetail(); return; }
+  let last = performance.now();
+  const step = now => {
+    const dt = Math.min(50, now - last); last = now;
+    G.rot[0] += vx * dt / 1000; G.rot[1] = clamp(G.rot[1] + vy * dt / 1000, -89, 89);
+    const f = Math.pow(.998, dt); vx *= f; vy *= f;
+    requestDraw();
+    if (Math.hypot(vx, vy) > 3) G.spinRaf = requestAnimationFrame(step); else { G.spinRaf = 0; settleDetail(); }
+  };
+  G.spinRaf = requestAnimationFrame(step);
+}
+globeCv.addEventListener('pointerdown', e => {
+  if (G.mode !== 'globe' || spMorph.running) return;
+  globeCv.setPointerCapture(e.pointerId); stopGlobe(); G.moving = true;
+  G.ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  if (G.ptrs.size === 1){ G.moved = 0; G.t0 = Date.now(); vtG.reset(); vtG.add(e.clientX, e.clientY); }
+  if (G.ptrs.size === 2){ const [a, b] = [...G.ptrs.values()]; G.pinch = { d:Math.hypot(a.x - b.x, a.y - b.y), x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; G.moved = 99; }
+});
+globeCv.addEventListener('pointermove', e => {
+  const prev = G.ptrs.get(e.pointerId); if (!prev) return;
+  const cur = { x:e.clientX, y:e.clientY }; G.ptrs.set(e.pointerId, cur);
+  if (G.ptrs.size === 1 && !G.pinch){
+    const dx = cur.x - prev.x, dy = cur.y - prev.y; G.moved += Math.abs(dx) + Math.abs(dy);
+    G.rot[0] += dx * degPerPx(); G.rot[1] = clamp(G.rot[1] - dy * degPerPx(), -89, 89);
+    vtG.add(cur.x, cur.y);
+  } else if (G.ptrs.size === 2 && G.pinch){
+    const [a, b] = [...G.ptrs.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    G.rot[0] += (mx - G.pinch.x) * degPerPx(); G.rot[1] = clamp(G.rot[1] - (my - G.pinch.y) * degPerPx(), -89, 89);
+    let f = d / G.pinch.d;
+    if ((G.R < rMin() && f < 1) || (G.R > rMax() && f > 1)) f = Math.pow(f, .3);
+    G.R *= f; G.pinch = { d, x:mx, y:my };
+  }
+  requestDraw();
+});
+function globeEnd(e){
+  if (!G.ptrs.has(e.pointerId)) return;
+  const wasPinch = !!G.pinch; G.ptrs.delete(e.pointerId);
+  if (G.ptrs.size === 1 && wasPinch){ G.pinch = null; vtG.reset(); return; }
+  if (G.ptrs.size) return;
+  G.pinch = null;
+  if (e.type === 'pointerup' && G.moved < 10 && Date.now() - G.t0 < 600){ G.moving = false; requestDraw(); globeTap(e.clientX, e.clientY); return; }
+  const R = clamp(G.R, rMin(), rMax());
+  if (R !== G.R){ spR.x = G.R; spR.to(R, { response:.4 }, settleDetail); }
+  if (wasPinch){ settleDetail(); return; }
+  const v = vtG.get(), k = degPerPx();
+  spin(v.x * k, -v.y * k);
+}
+globeCv.addEventListener('pointerup', globeEnd);
+globeCv.addEventListener('pointercancel', globeEnd);
+globeCv.addEventListener('wheel', e => { e.preventDefault(); if (G.mode !== 'globe') return; stopGlobe(); G.R = clamp(G.R * Math.exp(-e.deltaY * .0022), rMin(), rMax()); requestDraw(); }, { passive:false });
+function globeTap(x, y){
+  const r = mapCard.getBoundingClientRect(), p = globeProj();
+  const ll = p.invert([x - r.left, y - r.top]);
+  if (!ll || d3.geoDistance(ll, [-G.rot[0], -G.rot[1]]) > Math.PI / 2) return;
+  const [lon, lat] = ll;
+  const hit = G.high.find(f => {
+    if (!f.c || !S.byCode[f.c]) return false;
+    const [[w, s], [e2, n]] = f.bb;
+    if (lat < s || lat > n) return false;
+    if (w <= e2 ? (lon < w || lon > e2) : (lon < w && lon > e2)) return false;
+    return d3.geoContains(f, ll);
+  });
+  if (hit) openCountry(hit.c);
+}
+// --- Umschalten 2D ↔ 3D mit Morph ---
+const spMorph = new Spring(1, v => { G.t = v; requestDraw(); }, .001);
+function applyModeClasses(){
+  const morphing = spMorph.running;
+  mapCard.classList.toggle('is-globe', G.mode === 'globe' || morphing);
+  mapCard.classList.toggle('is-flat', G.mode === 'flat' && !morphing);
+  $('#btnMode').textContent = G.mode === 'globe' ? '2D' : '3D';
+  $('#btnMode').setAttribute('aria-label', G.mode === 'globe' ? 'Zur flachen Karte' : 'Zum Globus');
+}
+function setMode(mode){
+  if (!G.ready || mode === G.mode) return;
+  stopGlobe(); stopPZ(); G.moving = false;
+  const m = ctm(), r = mapCard.getBoundingClientRect();
+  if (mode === 'globe'){
+    if (!spMorph.running){
+      // Kugel übernimmt Mittelpunkt und Maßstab des aktuellen Kartenausschnitts
+      G.A = flatParams();
+      const u = usable(), vb = [(u.cx - m.e) / m.a, (u.cy - m.f) / m.a];
+      const c = BASE.invert([(vb[0] - PZ.x) / PZ.k, (vb[1] - PZ.y) / PZ.k]) || [15, 50];
+      G.rot = [-c[0], clamp(-c[1], -89, 89)];
+      G.R = clamp(G.A.scale, rMin(), rMax());
+      spMorph.set(0);
+    }
+    G.mode = 'globe';
+    spMorph.to(1, { response:.95, damping:1 }, () => { applyModeClasses(); requestDraw(); });
+    applyModeClasses();
+  } else {
+    if (!spMorph.running){
+      // flache Karte zentriert auf den Mittelpunkt der Kugel, gleicher Maßstab
+      const k = clamp(G.R / (BASE.scale() * m.a), minK(), KMAX);
+      const u = usable(), c = BASE([-G.rot[0], -G.rot[1]]);
+      const b = bounds(k);
+      PZ.k = k; PZ.x = clamp((u.cx - m.e) / m.a - k * c[0], b.minX, b.maxX); PZ.y = clamp((u.cy - m.f) / m.a - k * c[1], b.minY, b.maxY);
+      spX.x = PZ.x; spY.x = PZ.y; spK.x = PZ.k; renderPZ();
+      G.A = flatParams();
+    }
+    G.mode = 'flat';
+    spMorph.to(0, { response:.95, damping:1 }, () => { applyModeClasses(); });
+    applyModeClasses();
+  }
+}
+$('#btnMode').onclick = () => setMode(G.mode === 'globe' ? 'flat' : 'globe');
+window.addEventListener('resize', () => requestAnimationFrame(resizeGlobe));
 
 /* ================= Übersicht ================= */
 function statData(){
@@ -448,7 +693,7 @@ document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => {
   document.body.classList.toggle('mapmode', b.dataset.v === 'viewMap');
   if (b.dataset.v === 'viewList') renderList();
   else if (b.dataset.v === 'viewPhotos') renderPhotos();
-  else requestAnimationFrame(applyPZ);
+  else requestAnimationFrame(() => { applyPZ(); resizeGlobe(); });
   window.scrollTo(0, 0);
 });
 
@@ -889,7 +1134,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 7</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 8</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
@@ -934,7 +1179,15 @@ $('#nameForm').onsubmit = async e => {
   e.preventDefault(); const v = $('#nameInput').value.trim(); if (!v) return;
   try { await api.updateProfile({ display_name:v }); await reload(); enterMain(); } catch (err){ toast('Fehler: ' + (err.message || err)); }
 };
-function enterMain(){ show('#main'); document.body.classList.add('mapmode'); requestAnimationFrame(resetPZ); }
+function enterMain(){
+  show('#main'); document.body.classList.add('mapmode');
+  requestAnimationFrame(() => {
+    resetPZ();
+    if (G.ready){ G.mode = 'globe'; G.t = 1; spMorph.set(1); resizeGlobe(); const eu = europeGlobe(); G.rot = eu.rot; G.R = eu.R; spR.x = G.R; }
+    else G.mode = 'flat';
+    applyModeClasses(); requestDraw();
+  });
+}
 async function afterLogin(user){
   S.me = user;
   await reload();
@@ -946,8 +1199,9 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 async function boot(){
   try {
-    const res = await fetch('countries.json?v=1');
+    const [res, g1, g2] = await Promise.all(['countries.json?v=1', 'globe-110m.json?v=1', 'globe-50m.json?v=1'].map(u => fetch(u)));
     S.world = await res.json();
+    try { if (window.d3 && window.topojson) initGlobe(await g1.json(), await g2.json()); } catch (e){ console.error('Globus nicht verfügbar', e); }
     S.world.forEach(c => S.byCode[c.c] = c);
     buildMap();
     api = DEMO ? demoApi() : supabaseApi();

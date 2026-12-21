@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=2">
 <link rel="icon" type="image/png" href="icon-512.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
@@ -53,7 +53,7 @@
   </header>
 
   <div id="viewMap" class="view">
-    <div id="mapCard" class="map-card">
+    <div id="mapCard" class="map-card is-flat">
       <svg id="map" viewBox="0 0 1000 520" preserveAspectRatio="xMidYMid slice">
         <defs>
           <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
@@ -70,7 +70,9 @@
         <rect class="ocean" x="-5000" y="-5000" width="11000" height="11000"/>
         <g id="mapG"></g>
       </svg>
-      <button id="btnReset" class="map-btn" aria-label="Ganze Welt zeigen">
+      <canvas id="globe"></canvas>
+      <button id="btnMode" class="map-btn mode" aria-label="Zur flachen Karte">2D</button>
+      <button id="btnReset" class="map-btn second" aria-label="Ganze Welt zeigen">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg>
       </button>
     </div>
@@ -149,6 +151,9 @@
 
 <script src="config.js?v=5"></script>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=8"></script>
+<script src="vendor/d3-array.min.js"></script>
+<script src="vendor/d3-geo.min.js"></script>
+<script src="vendor/topojson-client.min.js"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
