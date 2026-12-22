@@ -328,12 +328,6 @@ function ptrEnd(e){
 svg.addEventListener('pointerup', ptrEnd);
 svg.addEventListener('pointercancel', ptrEnd);
 svg.addEventListener('wheel', e => { e.preventDefault(); stopPZ(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0022)); applyPZ(); }, { passive:false });
-$('#btnReset').onclick = () => { // wechselt zwischen ganzer Welt und Europa
-  if (G.mode === 'globe'){ if (spMorph.running) return; const eu = europeGlobe(); animateGlobe(G.R > (rMin() + eu.R) / 2 ? wholeGlobe() : eu, .7); return; }
-  const mk = minK();
-  if (PZ.k > mk * 1.05) animateView(mk, 500 * (1 - mk), 260 * (1 - mk), { response:.5 });
-  else { const v = europeView(); animateView(v.k, v.x, v.y, { response:.5 }); }
-};
 window.addEventListener('resize', () => requestAnimationFrame(applyPZ));
 
 /* ================= 3D-Globus ================= */
@@ -747,14 +741,26 @@ function renderList(){
     if (S.filter === 'wish' && st !== 'wish') return false;
     return !q || c.n.toLowerCase().includes(q);
   });
-  $('#list').innerHTML = items.length ? items.map(c => {
-    const st = status(c.c), n = st === 'visited' ? photosOf(c.c).length : 0;
-    const sub = st === 'visited' ? [monthLabel(S.countries[c.c].visited_on), n ? `${n} ${n === 1 ? 'Foto' : 'Fotos'}` : ''].filter(Boolean).join(' · ') : (CONT[c.k] || '');
-    const tag = st === 'visited' ? '<span class="tag v">Bereist</span>' : st === 'wish' ? '<span class="tag w">Wunsch</span>' : '';
-    return `<li data-c="${c.c}"><span class="flag">${flag(c.c)}</span><span class="nm">${esc(c.n)}<small>${esc(sub)}</small></span>${tag}</li>`;
-  }).join('') : '<p class="empty" style="padding:20px 4px">Keine Länder gefunden.</p>';
+  if (!items.length){ $('#list').innerHTML = '<p class="empty" style="padding:1.25rem .25rem">Keine Länder gefunden.</p>'; return; }
+  // nach Anfangsbuchstaben gruppiert (Ä → A usw.), Karten im Stil der Chronik
+  const groups = [];
+  items.forEach(c => {
+    const L = c.n[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    let g = groups[groups.length - 1]; if (!g || g.L !== L) groups.push(g = { L, items:[] }); g.items.push(c);
+  });
+  const card = c => {
+    const st = status(c.c), row = S.countries[c.c], n = st === 'visited' ? photosOf(c.c).length : 0;
+    let sub;
+    if (st === 'visited') sub = `<em class="ok">Bereist</em>${row.visited_on ? ' · ' + esc(monthLabel(row.visited_on)) : ''}${n ? ` · ${n} ${n === 1 ? 'Foto' : 'Fotos'}` : ''}`;
+    else if (st === 'wish') sub = `<em class="wish">♡ Wunschliste</em>${CONT[c.k] ? ' · ' + CONT[c.k] : ''}`;
+    else sub = esc(CONT[c.k] || '');
+    return `<li><button class="tl-card ${st === 'visited' ? 'is-visited' : ''}" data-c="${c.c}" style="--c:${st === 'visited' ? colorFor(c.c) : '#c7c7cc'}">
+      <span class="tl-flag">${flag(c.c)}</span>
+      <span class="tl-info"><b>${esc(c.n)}</b><small>${sub}</small></span><span class="chev">›</span></button></li>`;
+  };
+  $('#list').innerHTML = groups.map(g => `<li class="ls-sec"><h2><b>${g.L}</b><span>${g.items.length}</span></h2><ol class="ls">${g.items.map(card).join('')}</ol></li>`).join('');
 }
-$('#list').onclick = e => { const li = e.target.closest('li[data-c]'); if (li) openCountry(li.dataset.c); };
+$('#list').onclick = e => { const b = e.target.closest('[data-c]'); if (b) openCountry(b.dataset.c); };
 $('#search').oninput = renderList;
 $('#seg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1209,7 +1215,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 10</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 11</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
