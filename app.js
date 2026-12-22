@@ -211,7 +211,6 @@ function paintMap(){
   for (const c of S.world){
     const p = pathEls[c.c], st = status(c.c);
     p.classList.toggle('v', st === 'visited');
-    p.classList.toggle('w', st === 'wish');
     p.style.fill = st === 'visited' ? colorFor(c.c) : '';
     p.classList.toggle('sel', S.sheet?.code === c.c);
   }
@@ -397,6 +396,7 @@ function europeGlobe(){
   return { rot, R };
 }
 function wholeGlobe(){ return { rot:[G.rot[0], -25], R:rMin() }; }
+const START_GLOBE = () => ({ rot:[-15, -42], R:rMin() }); // ganze Erde, Europa vorne
 // Parameter der flachen Karte so, wie sie gerade auf dem Bildschirm liegt
 function flatParams(){
   const m = ctm(), r = mapCard.getBoundingClientRect(), bt = BASE.translate();
@@ -469,7 +469,7 @@ function drawGlobe(){
   for (const f of feats){
     if (f.c === 'AQ' && a < .05) continue;
     const st = f.c ? status(f.c) : null;
-    const key = f.c === 'AQ' ? 'ice' : st === 'visited' ? colorFor(f.c) : st === 'wish' ? 'wish' : 'gold';
+    const key = f.c === 'AQ' ? 'ice' : st === 'visited' ? colorFor(f.c) : 'gold';
     (groups.get(key) || groups.set(key, []).get(key)).push(f);
   }
   for (const [key, list] of groups){
@@ -653,9 +653,41 @@ function renderStatsSheet(){
     <div class="chips">${d.wish.length ? d.wish.map(c => `<button class="chip" data-c="${c.c}">${flag(c.c)} ${esc(c.n)}</button>`).join('')
       : '<p class="empty">Noch leer – tipp ein Land an und setz es auf die Wunschliste.</p>'}</div>
     <div class="legend">
-      <span><i class="lg gold"></i>Noch offen</span><span><i class="lg seen"></i>Bereist</span><span><i class="lg wishl"></i>Wunschliste</span>
+      <span><i class="lg gold"></i>Noch offen</span><span><i class="lg seen"></i>Bereist</span>
     </div>`;
   $('#sheetBody').querySelectorAll('.chip').forEach(b => b.onclick = () => openCountry(b.dataset.c));
+}
+
+/* ================= Chronik ================= */
+// Eure Reisen als Zeitstrahl: nach Jahr gruppiert, neueste zuerst. Ohne Datum landen Länder am Ende.
+function renderTimeline(){
+  const body = $('#timelineBody');
+  const visited = S.world.filter(c => status(c.c) === 'visited').map(c => ({ c, row:S.countries[c.c], ph:photosOf(c.c) }));
+  if (!visited.length){
+    body.innerHTML = `<div class="big-empty"><b>🧭</b>Noch keine Reisen.<br>Rubbel auf der Karte euer erstes Land frei – hier entsteht dann eure gemeinsame Chronik.</div>`;
+    return;
+  }
+  const dated = visited.filter(v => v.row?.visited_on).sort((a, b) => b.row.visited_on.localeCompare(a.row.visited_on) || a.c.n.localeCompare(b.c.n, 'de'));
+  const undated = visited.filter(v => !v.row?.visited_on).sort((a, b) => a.c.n.localeCompare(b.c.n, 'de'));
+  const years = [];
+  dated.forEach(v => { const y = v.row.visited_on.slice(0, 4); let g = years[years.length - 1]; if (!g || g.y !== y) years.push(g = { y, items:[] }); g.items.push(v); });
+  const first = dated.length ? dated[dated.length - 1].row.visited_on.slice(0, 4) : null;
+  const card = v => {
+    const cover = v.ph[0];
+    const meta = [v.row?.visited_on ? monthLabel(v.row.visited_on) : null, v.ph.length ? `${v.ph.length} ${v.ph.length === 1 ? 'Foto' : 'Fotos'}` : 'Noch keine Fotos'].filter(Boolean).join(' · ');
+    return `<li class="tl-item"><span class="tl-dot" style="background:${colorFor(v.c.c)}"></span>
+      <button class="tl-card ${cover ? 'has-cover' : ''}" data-c="${v.c.c}" style="--c:${colorFor(v.c.c)}">
+        ${cover ? `<span class="tl-cover"><img data-p="${esc(cover.thumb_path)}" alt=""></span>` : `<span class="tl-flag">${flag(v.c.c)}</span>`}
+        <span class="tl-info"><b>${cover ? flag(v.c.c) + ' ' : ''}${esc(v.c.n)}</b><small>${esc(meta)}</small></span>
+        <span class="chev">›</span>
+      </button></li>`;
+  };
+  body.innerHTML = `
+    <div class="tl-top"><h1>Unsere Reisen</h1><p>${visited.length} ${visited.length === 1 ? 'Land' : 'Länder'}${first ? ` · seit ${first}` : ''}</p></div>
+    ${years.map(g => `<section class="tl-year"><h2><b>${g.y}</b><span>${g.items.length} ${g.items.length === 1 ? 'Land' : 'Länder'}</span></h2><ol class="tl">${g.items.map(card).join('')}</ol></section>`).join('')}
+    ${undated.length ? `<section class="tl-year undated"><h2><b>Ohne Datum</b><span>Tippen, um es einzutragen</span></h2><ol class="tl">${undated.map(card).join('')}</ol></section>` : ''}`;
+  body.querySelectorAll('.tl-card').forEach(b => b.onclick = () => openCountry(b.dataset.c));
+  fillImgs(body);
 }
 
 /* ================= Fotos-Reiter ================= */
@@ -734,6 +766,7 @@ document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => {
   document.body.classList.toggle('mapmode', b.dataset.v === 'viewMap');
   if (b.dataset.v === 'viewList') renderList();
   else if (b.dataset.v === 'viewPhotos') renderPhotos();
+  else if (b.dataset.v === 'viewTimeline') renderTimeline();
   else requestAnimationFrame(() => { applyPZ(); resizeGlobe(); });
   window.scrollTo(0, 0);
 });
@@ -742,6 +775,7 @@ function renderAll(){
   paintMap(); renderStats(); renderHeaderAvatar();
   if (!$('#viewList').classList.contains('hidden')) renderList();
   if (!$('#viewPhotos').classList.contains('hidden')) renderPhotos();
+  if (!$('#viewTimeline').classList.contains('hidden')) renderTimeline();
   if (S.sheet){
     const a = document.activeElement;
     if (!(a && $('#sheet').contains(a) && /INPUT|TEXTAREA/.test(a.tagName))) S.sheet.render();
@@ -1175,7 +1209,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 9</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 10</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
@@ -1224,7 +1258,7 @@ function enterMain(){
   show('#main'); document.body.classList.add('mapmode');
   requestAnimationFrame(() => {
     resetPZ();
-    if (G.ready){ G.mode = 'globe'; G.t = 1; spMorph.set(1); resizeGlobe(); const eu = europeGlobe(); G.rot = eu.rot; G.R = eu.R; spR.x = G.R; }
+    if (G.ready){ G.mode = 'globe'; G.t = 1; spMorph.set(1); resizeGlobe(); const st = START_GLOBE(); G.rot = st.rot; G.R = st.R; spR.x = G.R; }
     else G.mode = 'flat';
     applyModeClasses(); requestDraw();
   });

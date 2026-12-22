@@ -9,17 +9,17 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="T&amp;C Weltkarte">
 <meta name="theme-color" content="#ffffff">
-<link rel="apple-touch-icon" href="icon-180.png?v=2">
-<link rel="icon" type="image/png" href="icon-512.png?v=2">
+<link rel="apple-touch-icon" href="icon-180.png?v=3">
+<link rel="icon" type="image/png" href="icon-512.png?v=3">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 
 <!-- Login -->
 <section id="login" class="screen hidden">
   <div class="login-box">
-    <div class="logo-globe" aria-hidden="true"></div>
+    <img class="logo-img" src="icon-512.png?v=3" alt="" aria-hidden="true">
     <h1>T&amp;C Weltkarte</h1>
     <p class="muted">Unsere Reisen. Unsere Erinnerungen.</p>
     <form id="loginForm" autocomplete="on">
@@ -79,6 +79,10 @@
     <button id="statTile" class="stat-tile"></button>
   </div>
 
+  <div id="viewTimeline" class="view hidden">
+    <div id="timelineBody"></div>
+  </div>
+
   <div id="viewPhotos" class="view hidden">
     <div id="photosBody"></div>
   </div>
@@ -103,6 +107,10 @@
     <button data-v="viewList">
       <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
       Länder
+    </button>
+    <button data-v="viewTimeline">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+      Chronik
     </button>
     <button data-v="viewPhotos">
       <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="9" cy="10.5" r="1.8"/><path d="M21 16l-5-5-8 9"/></svg>
@@ -154,6 +162,6 @@
 <script src="vendor/d3-array.min.js"></script>
 <script src="vendor/d3-geo.min.js"></script>
 <script src="vendor/topojson-client.min.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
