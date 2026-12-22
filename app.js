@@ -16,7 +16,11 @@ let api;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const flag = c => /^[A-Z]{2}$/.test(c) ? String.fromCodePoint(...[...c].map(ch => 127397 + ch.charCodeAt(0))) : '🏳️';
 const colorFor = c => { let h = 0; for (const ch of c) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
-const status = c => S.countries[c]?.status || null;
+// Heimatland: immer „aufgedeckt“, zählt nicht als Reise, braucht kein Freirubbeln und kein Datum
+const HOME = 'DE', HOME_COLOR = '#007aff';
+const HOUSE_D = 'M4 11.2 12 4.6l8 6.6V20a1 1 0 0 1-1 1h-4.6v-5.6H9.6V21H5a1 1 0 0 1-1-1z';
+const houseSvg = (size = 14, color = 'currentColor') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" style="vertical-align:-2px"><path d="${HOUSE_D}" fill="${color}"/></svg>`;
+const status = c => c === HOME ? 'home' : (S.countries[c]?.status || null);
 const photosOf = c => S.photos.filter(p => p.country_code === c);
 function userName(id){ return S.profiles[id]?.display_name || '?'; }
 function userColor(id){ const ids = Object.keys(S.profiles).sort(); const i = ids.indexOf(id); return USER_COLORS[(i < 0 ? 0 : i) % USER_COLORS.length]; }
@@ -206,12 +210,21 @@ function buildMap(){
     pathEls[c.c] = p; frag.appendChild(p);
   }
   mapG.appendChild(frag);
+  // Haus-Markierung fürs Heimatland (bleibt beim Zoomen gleich groß)
+  const h = S.byCode[HOME];
+  if (h){
+    const g = document.createElementNS(ns, 'g'); g.id = 'homeMark'; g.setAttribute('aria-hidden', 'true');
+    g.innerHTML = `<circle r="12" fill="#fff" style="filter:drop-shadow(0 1px 3px rgba(0,0,0,.3))"/><path d="${HOUSE_D}" transform="translate(-8.4 -8.6) scale(.7)" fill="${HOME_COLOR}"/>`;
+    svg.appendChild(g);
+    HOME_PT.x = (h.b[0][0] + h.b[1][0]) / 2; HOME_PT.y = (h.b[0][1] + h.b[1][1]) / 2;
+  }
 }
+const HOME_PT = { x:0, y:0 };
 function paintMap(){
   for (const c of S.world){
     const p = pathEls[c.c], st = status(c.c);
-    p.classList.toggle('v', st === 'visited');
-    p.style.fill = st === 'visited' ? colorFor(c.c) : '';
+    p.classList.toggle('v', st === 'visited' || st === 'home');
+    p.style.fill = st === 'visited' ? colorFor(c.c) : st === 'home' ? HOME_COLOR : '';
     p.classList.toggle('sel', S.sheet?.code === c.c);
   }
   if (typeof requestDraw === 'function') requestDraw();
@@ -221,7 +234,11 @@ function paintMap(){
 const PZ = { k:1, x:0, y:0, ptrs:new Map(), moved:0, t0:0, pinch:null };
 const KMAX = 30;
 const vtMap = velocityTracker();
-function renderPZ(){ mapG.setAttribute('transform', `translate(${PZ.x.toFixed(2)} ${PZ.y.toFixed(2)}) scale(${PZ.k.toFixed(4)})`); }
+function renderPZ(){
+  mapG.setAttribute('transform', `translate(${PZ.x.toFixed(2)} ${PZ.y.toFixed(2)}) scale(${PZ.k.toFixed(4)})`);
+  const hm = document.getElementById('homeMark'), m = svg.getScreenCTM();
+  if (hm && m) hm.setAttribute('transform', `translate(${(PZ.x + PZ.k * HOME_PT.x).toFixed(2)} ${(PZ.y + PZ.k * HOME_PT.y).toFixed(2)}) scale(${(1 / m.a).toFixed(4)})`);
+}
 const spX = new Spring(0, v => { PZ.x = v; renderPZ(); }, .05);
 const spY = new Spring(0, v => { PZ.y = v; renderPZ(); }, .05);
 const spK = new Spring(1, v => { PZ.k = v; renderPZ(); }, .0005);
@@ -463,7 +480,7 @@ function drawGlobe(){
   for (const f of feats){
     if (f.c === 'AQ' && a < .05) continue;
     const st = f.c ? status(f.c) : null;
-    const key = f.c === 'AQ' ? 'ice' : st === 'visited' ? colorFor(f.c) : 'gold';
+    const key = f.c === 'AQ' ? 'ice' : st === 'visited' ? colorFor(f.c) : st === 'home' ? HOME_COLOR : 'gold';
     (groups.get(key) || groups.set(key, []).get(key)).push(f);
   }
   for (const [key, list] of groups){
@@ -476,6 +493,15 @@ function drawGlobe(){
   if (a > .05){ ctx.beginPath(); path(lowRes ? G.aqLow : G.aqHigh); ctx.strokeStyle = `rgba(160,170,185,${.8 * a})`; ctx.stroke(); }
   const sel = S.sheet?.code;
   if (sel && t >= .999){ ctx.beginPath(); feats.filter(f => f.c === sel).forEach(f => path(f)); ctx.strokeStyle = '#1d1d1f'; ctx.lineWidth = 1.6; ctx.stroke(); }
+  if (t >= .999){ // Haus-Markierung Heimatland
+    const ll = [10.45, 51.16];
+    if (d3.geoDistance(ll, [-G.rot[0], -G.rot[1]]) < Math.PI / 2 - .08){
+      const [hx, hy] = p(ll);
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
+      ctx.beginPath(); ctx.arc(hx, hy, 11, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore();
+      ctx.save(); ctx.translate(hx - 7.7, hy - 7.9); ctx.scale(.64, .64); ctx.fillStyle = HOME_COLOR; ctx.fill(new Path2D(HOUSE_D)); ctx.restore();
+    }
+  }
   if (a > 0){ // Licht & Schatten → räumliche Kugel
     ctx.save(); ctx.beginPath(); ctx.arc(tx, ty, R, 0, 7); ctx.clip();
     const g = ctx.createRadialGradient(tx - R * .35, ty - R * .4, R * .05, tx, ty, R * 1.05);
@@ -647,7 +673,7 @@ function renderStatsSheet(){
     <div class="chips">${d.wish.length ? d.wish.map(c => `<button class="chip" data-c="${c.c}">${flag(c.c)} ${esc(c.n)}</button>`).join('')
       : '<p class="empty">Noch leer – tipp ein Land an und setz es auf die Wunschliste.</p>'}</div>
     <div class="legend">
-      <span><i class="lg gold"></i>Noch offen</span><span><i class="lg seen"></i>Bereist</span>
+      <span><i class="lg gold"></i>Noch offen</span><span><i class="lg seen"></i>Bereist</span><span><i class="lg home"></i>Heimatland</span>
     </div>`;
   $('#sheetBody').querySelectorAll('.chip').forEach(b => b.onclick = () => openCountry(b.dataset.c));
 }
@@ -751,10 +777,11 @@ function renderList(){
   const card = c => {
     const st = status(c.c), row = S.countries[c.c], n = st === 'visited' ? photosOf(c.c).length : 0;
     let sub;
-    if (st === 'visited') sub = `<em class="ok">Bereist</em>${row.visited_on ? ' · ' + esc(monthLabel(row.visited_on)) : ''}${n ? ` · ${n} ${n === 1 ? 'Foto' : 'Fotos'}` : ''}`;
+    if (st === 'home') sub = `<em class="home">${houseSvg(13)} Heimatland</em>`;
+    else if (st === 'visited') sub = `<em class="ok">Bereist</em>${row.visited_on ? ' · ' + esc(monthLabel(row.visited_on)) : ''}${n ? ` · ${n} ${n === 1 ? 'Foto' : 'Fotos'}` : ''}`;
     else if (st === 'wish') sub = `<em class="wish">♡ Wunschliste</em>${CONT[c.k] ? ' · ' + CONT[c.k] : ''}`;
     else sub = esc(CONT[c.k] || '');
-    return `<li><button class="tl-card ${st === 'visited' ? 'is-visited' : ''}" data-c="${c.c}" style="--c:${st === 'visited' ? colorFor(c.c) : '#c7c7cc'}">
+    return `<li><button class="tl-card ${st === 'visited' || st === 'home' ? 'is-visited' : ''}" data-c="${c.c}" style="--c:${st === 'visited' ? colorFor(c.c) : st === 'home' ? HOME_COLOR : '#c7c7cc'}">
       <span class="tl-flag">${flag(c.c)}</span>
       <span class="tl-info"><b>${esc(c.n)}</b><small>${sub}</small></span><span class="chev">›</span></button></li>`;
   };
@@ -867,9 +894,15 @@ function openCountry(code){
 function renderCountry(code){
   const c = S.byCode[code], st = status(code), row = S.countries[code] || {};
   const body = $('#sheetBody');
-  const sub = [CONT[c.k], st === 'visited' ? (row.visited_on ? `Bereist im ${monthLabel(row.visited_on)}` : 'Bereist') : st === 'wish' ? 'Auf der Wunschliste' : 'Noch nicht bereist'].filter(Boolean).join(' · ');
+  const sub = [CONT[c.k], st === 'home' ? 'Heimatland' : st === 'visited' ? (row.visited_on ? `Bereist im ${monthLabel(row.visited_on)}` : 'Bereist') : st === 'wish' ? 'Auf der Wunschliste' : 'Noch nicht bereist'].filter(Boolean).join(' · ');
   let html = `<div class="sh-head"><span class="flag">${flag(code)}</span><div><h3>${esc(c.n)}</h3><p>${esc(sub)}</p></div></div>`;
-  if (st !== 'visited'){
+  const gallery = ph => `<div class="gal-head"><h2>Fotos${ph.length ? ` (${ph.length})` : ''}</h2><button class="add-btn" id="bAdd">+ Hinzufügen</button></div>
+      ${ph.length ? `<div class="grid">${ph.map(p => `<button class="ph" data-id="${p.id}"><img data-p="${esc(p.thumb_path)}" alt="">${avatar(p.uploaded_by)}</button>`).join('')}</div>`
+        : `<div class="gal-empty">Noch keine Fotos.<br>Füge eure ersten Erinnerungen hinzu.</div>`}`;
+  if (st === 'home'){
+    html += `<div class="home-card"><span class="hc-ic">${houseSvg(22, '#fff')}</span><span><b>Euer Zuhause</b><small>Hier startet jede Reise. Zählt nicht als bereistes Land.</small></span></div>
+      ${gallery(photosOf(code))}`;
+  } else if (st !== 'visited'){
     html += `<div class="stack">
       <button class="btn primary" id="bScratch">✨ Freirubbeln</button>
       <button class="btn tinted" id="bWish">${st === 'wish' ? 'Von der Wunschliste nehmen' : '♡ Auf die Wunschliste'}</button>
@@ -888,7 +921,11 @@ function renderCountry(code){
   }
   body.innerHTML = html;
 
-  if (st !== 'visited'){
+  if (st === 'home'){
+    $('#bAdd').onclick = () => { S.uploadCode = code; $('#fileInput').value = ''; $('#fileInput').click(); };
+    body.querySelectorAll('.grid .ph').forEach(b => b.onclick = () => { const list = photosOf(code); openViewer(list, list.findIndex(p => p.id === b.dataset.id)); });
+    fillImgs(body);
+  } else if (st !== 'visited'){
     $('#bScratch').onclick = () => scratch(code);
     $('#bWish').onclick = async () => {
       try {
@@ -1215,7 +1252,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 11</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 12</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {

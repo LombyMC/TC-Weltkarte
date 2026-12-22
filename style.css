@@ -328,3 +328,12 @@ body.mapmode .top::after{display:none}
 .tl-info small em{font-style:normal;font-weight:600}
 .tl-info small em.ok{color:var(--green)}
 .tl-info small em.wish{color:var(--rose)}
+
+/* ---------- Heimatland ---------- */
+.lg.home{background:#007aff}
+.tl-info small em.home{color:var(--blue)}
+.home-card{display:flex;align-items:center;gap:.8rem;background:var(--blue-tint);border-radius:1rem;padding:.85rem 1rem;margin-bottom:.4rem}
+.home-card .hc-ic{flex:0 0 2.6rem;height:2.6rem;border-radius:50%;background:var(--blue);display:grid;place-items:center}
+.home-card b{display:block;font-size:1.0625rem;letter-spacing:-.015em}
+.home-card small{display:block;font-size:.8125rem;color:var(--muted);margin-top:.1rem;letter-spacing:0}
+#homeMark{pointer-events:none}
