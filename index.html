@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
 <link rel="icon" type="image/png" href="icon-512.png?v=3">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 
@@ -148,6 +148,16 @@
   <div class="viewer-cap" id="viewerCap"></div>
 </div>
 
+<!-- Profilfoto zuschneiden -->
+<div id="cropper" class="cropper hidden" role="dialog" aria-label="Profilfoto zuschneiden">
+  <div class="crop-top"><span>Bewegen und skalieren</span></div>
+  <div class="crop-stage" id="cropStage">
+    <div class="crop-frame" id="cropCircle"><canvas id="cropCanvas"></canvas><div class="crop-mask" aria-hidden="true"></div></div>
+  </div>
+  <p class="crop-hint">Ziehen zum Verschieben · mit zwei Fingern zoomen</p>
+  <div class="crop-bar"><button class="crop-btn" id="cropCancel">Abbrechen</button><button class="crop-btn done" id="cropDone">Fertig</button></div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 <div id="confetti"></div>
 
@@ -159,6 +169,6 @@
 <script src="vendor/d3-array.min.js"></script>
 <script src="vendor/d3-geo.min.js"></script>
 <script src="vendor/topojson-client.min.js"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

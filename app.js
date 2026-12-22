@@ -1252,7 +1252,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 12</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 13</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
@@ -1263,16 +1263,106 @@ function renderProfile(){
   $('#bOut').onclick = async () => { await api.signOut(); closeSheet(); location.reload(); };
 }
 $('#btnSettings').onclick = () => openSheet(renderProfile);
+// --- Profilfoto zuschneiden: Bild unter einem Kreis verschieben und zoomen (wie „Bewegen und skalieren“ in iOS) ---
+function openCropper(img){
+  return new Promise(resolve => {
+    const ov = $('#cropper'), stage = $('#cropStage'), cv = $('#cropCanvas');
+    // Vorschau-Bild (max. 1600 px), aus dem später auch zugeschnitten wird
+    const k0 = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const W = Math.round(img.width * k0), H = Math.round(img.height * k0);
+    cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, W, H);
+    ov.classList.remove('hidden');
+    const D = $('#cropCircle').offsetWidth;                    // Kreis-Durchmesser in px
+    const sMin = D / Math.min(W, H), sMax = sMin * 6;
+    const st = { s:sMin, x:(D - W * sMin) / 2, y:(D - H * sMin) / 2 };
+    const render = () => { cv.style.transform = `translate3d(${st.x.toFixed(1)}px,${st.y.toFixed(1)}px,0) scale(${st.s.toFixed(5)})`; };
+    const spX = new Spring(st.x, v => { st.x = v; render(); }, .3);
+    const spY = new Spring(st.y, v => { st.y = v; render(); }, .3);
+    const spS = new Spring(st.s, v => { st.s = v; render(); }, sMin * .0005);
+    const stopAll = () => { spX.stop(); spY.stop(); spS.stop(); };
+    const lim = s => ({ minX:D - W * s, maxX:0, minY:D - H * s, maxY:0 });
+    render();
+    // Ein- und Ausblenden
+    const spO = new Spring(0, p => { ov.style.opacity = clamp(p, 0, 1).toFixed(3); $('#cropCircle').style.transform = `scale(${(.94 + .06 * p).toFixed(4)})`; }, .002);
+    spO.to(1, { response:.35 });
+    // Gesten
+    const ptrs = new Map(), vt = velocityTracker(); let pinch = null, raw = null;
+    const origin = () => $('#cropCircle').getBoundingClientRect();
+    const down = e => {
+      stage.setPointerCapture(e.pointerId); stopAll();
+      ptrs.set(e.pointerId, { x:e.clientX, y:e.clientY });
+      raw = { x:st.x, y:st.y }; vt.reset(); vt.add(e.clientX, e.clientY);
+      if (ptrs.size === 2){ const [a, b] = [...ptrs.values()]; pinch = { d:Math.hypot(a.x - b.x, a.y - b.y), x:(a.x + b.x) / 2, y:(a.y + b.y) / 2 }; }
+    };
+    const move = e => {
+      const prev = ptrs.get(e.pointerId); if (!prev) return;
+      const cur = { x:e.clientX, y:e.clientY }; ptrs.set(e.pointerId, cur);
+      if (ptrs.size === 1 && !pinch){
+        raw.x += cur.x - prev.x; raw.y += cur.y - prev.y;
+        const L = lim(st.s);
+        st.x = soft(raw.x, L.minX, L.maxX, D); st.y = soft(raw.y, L.minY, L.maxY, D);
+        vt.add(cur.x, cur.y);
+      } else if (ptrs.size === 2 && pinch){
+        const [a, b] = [...ptrs.values()], o = origin();
+        const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        let f = d / pinch.d;
+        if ((st.s < sMin && f < 1) || (st.s > sMax && f > 1)) f = Math.pow(f, .3); // Widerstand an den Grenzen
+        const px = mx - o.left, py = my - o.top;              // Zoom um die Fingermitte
+        st.x = px - (px - st.x) * f + (mx - pinch.x); st.y = py - (py - st.y) * f + (my - pinch.y); st.s *= f;
+        pinch = { d, x:mx, y:my };
+      }
+      render();
+    };
+    const settle = (v = { x:0, y:0 }) => {
+      const s = clamp(st.s, sMin, sMax), f = s / st.s, o = origin();
+      const cxp = D / 2, cyp = D / 2; // um die Kreismitte auf gültige Größe bringen
+      let tx = cxp - (cxp - st.x) * f + project(v.x, .99), ty = cyp - (cyp - st.y) * f + project(v.y, .99);
+      const L = lim(s); tx = clamp(tx, L.minX, L.maxX); ty = clamp(ty, L.minY, L.maxY);
+      spX.x = st.x; spY.x = st.y; spS.x = st.s;
+      spS.to(s, { response:.4 }); spX.to(tx, { response:.4, velocity:v.x }); spY.to(ty, { response:.4, velocity:v.y });
+    };
+    const up = e => {
+      if (!ptrs.has(e.pointerId)) return;
+      const wasPinch = !!pinch; ptrs.delete(e.pointerId);
+      if (ptrs.size === 1){ pinch = null; raw = { x:st.x, y:st.y }; vt.reset(); return; }
+      if (ptrs.size) return;
+      pinch = null; settle(wasPinch ? undefined : vt.get());
+    };
+    const wheel = e => { e.preventDefault(); stopAll(); const o = origin(), px = e.clientX - o.left, py = e.clientY - o.top, f = Math.exp(-e.deltaY * .002);
+      st.x = px - (px - st.x) * f; st.y = py - (py - st.y) * f; st.s *= f; render(); clearTimeout(wheel.t); wheel.t = setTimeout(() => settle(), 120); };
+    stage.addEventListener('pointerdown', down); stage.addEventListener('pointermove', move);
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    stage.addEventListener('wheel', wheel, { passive:false });
+    const finish = result => {
+      stopAll();
+      stage.removeEventListener('pointerdown', down); stage.removeEventListener('pointermove', move);
+      stage.removeEventListener('pointerup', up); stage.removeEventListener('pointercancel', up); stage.removeEventListener('wheel', wheel);
+      $('#cropCancel').onclick = $('#cropDone').onclick = null;
+      spO.to(0, { response:.3 }, () => { ov.classList.add('hidden'); cv.width = cv.height = 1; });
+      resolve(result);
+    };
+    $('#cropCancel').onclick = () => finish(null);
+    $('#cropDone').onclick = () => {
+      // gültigen Zustand nehmen (falls noch eine Feder läuft), dann 400×400 ausschneiden
+      const s = clamp(st.s, sMin, sMax), L = lim(s);
+      const x = clamp(spX.running ? spX.target : st.x, L.minX, L.maxX), y = clamp(spY.running ? spY.target : st.y, L.minY, L.maxY);
+      const side = D / s, out = document.createElement('canvas'), size = Math.min(400, Math.round(side));
+      out.width = out.height = size;
+      const oc = out.getContext('2d'); oc.imageSmoothingQuality = 'high';
+      oc.drawImage(cv, -x / s, -y / s, side, side, 0, 0, size, size);
+      finish(out);
+    };
+  });
+}
 $('#avatarInput').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  toast('Profilfoto wird hochgeladen …', 0);
   try {
     const img = await loadImage(f);
-    const side = Math.min(img.width, img.height), size = Math.min(400, side);
-    const c = document.createElement('canvas'); c.width = c.height = size;
-    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
-    x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    const c = await openCropper(img);
     img.close?.();
+    if (!c) return; // abgebrochen
+    toast('Profilfoto wird hochgeladen …', 0);
     const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Konvertierung fehlgeschlagen')), 'image/jpeg', .85));
     const old = S.profiles[S.me.id]?.avatar_path;
     const path = await api.uploadAvatar({ blob });
