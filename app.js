@@ -350,6 +350,24 @@ const EU_OUTLINE = (() => { const pts = []; for (let l = -10; l <= 40; l += 5){ 
 function initGlobe(t110, t50){
   const conv = t => topojson.feature(t, t.objects.countries).features.map(f => { f.c = f.properties.c || ''; return f; });
   G.low = conv(t110); G.high = conv(t50);
+  // Grenzlinien ohne Antarktis und ohne künstliche Schnittkanten (Datumsgrenze/Pol) – die würden beim Abrollen als Streifen erscheinen
+  const noAQ = (a, b) => a.properties.c !== 'AQ' && b.properties.c !== 'AQ';
+  const clean = m => {
+    const out = [];
+    for (const line of m.coordinates){
+      let cur = [];
+      for (let i = 0; i < line.length; i++){
+        const p = line[i], q = line[i - 1];
+        const bad = q && ((Math.abs(p[0]) > 179.9 && Math.abs(q[0]) > 179.9) || (Math.abs(p[1]) > 89.5 && Math.abs(q[1]) > 89.5));
+        if (bad){ if (cur.length > 1) out.push(cur); cur = [p]; } else cur.push(p);
+      }
+      if (cur.length > 1) out.push(cur);
+    }
+    return { type:'MultiLineString', coordinates:out };
+  };
+  G.meshLow = clean(topojson.mesh(t110, t110.objects.countries, noAQ)); G.meshHigh = clean(topojson.mesh(t50, t50.objects.countries, noAQ));
+  const aq = (t, o) => topojson.mesh(t, o, (a, b) => a.properties.c === 'AQ' || b.properties.c === 'AQ');
+  G.aqLow = clean(aq(t110, t110.objects.countries)); G.aqHigh = clean(aq(t50, t50.objects.countries));
   G.high.forEach(f => { f.bb = d3.geoBounds(f); });
   BASE = d3.geoNaturalEarth1().rotate([-10, 0]).fitExtent([[5, 5], [995, 515]], { type:'Sphere' });
   G.ready = true;
@@ -388,17 +406,28 @@ function flatParams(){
 const wrap180 = d => ((d % 360) + 540) % 360 - 180;
 const NE = window.d3 && d3.geoNaturalEarth1Raw, OR = window.d3 && d3.geoOrthographicRaw;
 function globeProj(){ return d3.geoOrthographic().rotate(G.rot).scale(G.R).translate([G.cx, G.cy]).clipAngle(90).precision(.6); }
+// Verwandlung in zwei überlappenden Phasen (u = 0 flach … 1 Kugel):
+//  1) aufrechtes Abrollen flach ↔ Kugel (ohne Neigung → keine Polkanten-Streifen)
+//  2) Neigen der fertigen Kugel zum Ziel (reine Kugel → keine Artefakte)
+// Der Fokuspunkt G.c bleibt dabei auf dem Bildschirm verankert.
+const morphT = u => clamp(u / .8, 0, 1);
+const tiltS = u => smooth((u - .66) / .34);
 function currentProj(){
-  const t = G.t;
-  if (t >= .999 || !G.A) return globeProj();
-  const A = G.A, tt = Math.max(0, t);
-  const raw = (l, p) => { const a = NE(l, p), b = OR(l, p); return [a[0] + (b[0] - a[0]) * tt, a[1] + (b[1] - a[1]) * tt]; };
+  const u = G.t;
+  if (u >= .999 || !G.A) return globeProj();
+  const A = G.A, t = morphT(Math.max(0, u)), sTilt = tiltS(u), c = G.c;
+  const raw = t <= 0 ? NE : (l, p) => { const a = NE(l, p), b = OR(l, p); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
   const p = d3.geoProjection(raw)
-    .rotate([A.rot[0] + wrap180(G.rot[0] - A.rot[0]) * tt, A.rot[1] + (G.rot[1] - A.rot[1]) * tt])
-    .scale(A.scale * Math.pow(G.R / A.scale, tt) * (1 - .35 * Math.sin(Math.PI * tt)))
-    .translate([A.tr[0] + (G.cx - A.tr[0]) * tt, A.tr[1] + (G.cy - A.tr[1]) * tt])
-    .precision(.8);
-  if (tt > .02) p.clipAngle(Math.max(90, 180 - 90 * tt));
+    .rotate([A.rot[0] + wrap180(-c[0] - A.rot[0]) * t, -c[1] * sTilt])
+    .scale(A.scale * Math.pow(G.R / A.scale, t) * (1 - .22 * Math.sin(Math.PI * t)))
+    .translate([0, 0]).precision(.8);
+  if (t > .02){
+    // Rückseite wegschneiden UND an der Kartennaht trennen (sonst zieht z. B. Alaska Linien über die ganze Breite)
+    const circ = d3.geoClipCircle(Math.max(90, 180 - 90 * t) * Math.PI / 180);
+    p.preclip(t < .999 ? (st => circ(d3.geoClipAntimeridian(st))) : circ);
+  }
+  const q = p(c) || [0, 0];
+  p.translate([G.pc0[0] + (G.cx - G.pc0[0]) * t - q[0], G.pc0[1] + (G.cy - G.pc0[1]) * t - q[1]]);
   return p;
 }
 const mix = (a, b, t) => { const pa = a.match(/\w\w/g).map(h => parseInt(h, 16)), pb = b.match(/\w\w/g).map(h => parseInt(h, 16)); return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',')})`; };
@@ -414,43 +443,50 @@ function goldFill(){
   return (G.gold = g);
 }
 function requestDraw(){ if (!G.raf && G.ready) G.raf = requestAnimationFrame(drawGlobe); }
+const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 function drawGlobe(){
   G.raf = 0;
   if (G.mode === 'flat' && !spMorph.running) return;
   if (!G.W) resizeGlobe();
   const ctx = gctx, t = clamp(G.t, 0, 1);
+  // a = wie sehr es schon „Kugel“ ist. Meer, Atmosphäre, Licht und Antarktis erscheinen erst ganz am Ende,
+  // vorher ist alles einfarbiges Meer → keine Ränder oder Streifen während der Verwandlung.
+  const a = t >= .999 ? 1 : smooth((morphT(t) - .72) / .28);
   ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
-  ctx.fillStyle = mix('eaf0f6', 'f3f5f9', t); ctx.fillRect(0, 0, G.W, G.H);
+  ctx.fillStyle = mix('eaf0f6', 'f3f5f9', a); ctx.fillRect(0, 0, G.W, G.H);
   const p = currentProj(), path = d3.geoPath(p, ctx);
   const R = p.scale(), [tx, ty] = p.translate();
-  if (t > .3){ // Atmosphäre
-    const a = Math.pow((t - .3) / .7, 2);
+  if (a > 0){
     const g = ctx.createRadialGradient(tx, ty, R * .96, tx, ty, R * 1.12);
     g.addColorStop(0, `rgba(120,165,230,${.35 * a})`); g.addColorStop(1, 'rgba(120,165,230,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(tx, ty, R * 1.12, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(tx, ty, R, 0, 7); ctx.fillStyle = mix('eaf0f6', 'd3e2f1', a); ctx.fill();
+    if (GRAT){ ctx.beginPath(); path(GRAT); ctx.strokeStyle = `rgba(70,100,150,${.1 * a})`; ctx.lineWidth = .5; ctx.stroke(); }
   }
-  ctx.beginPath(); path({ type:'Sphere' }); ctx.fillStyle = mix('eaf0f6', 'd3e2f1', t); ctx.fill();
-  if (t > .05 && GRAT){ ctx.beginPath(); path(GRAT); ctx.strokeStyle = `rgba(70,100,150,${.1 * t})`; ctx.lineWidth = .5; ctx.stroke(); }
-  const feats = (G.moving || spMorph.running) ? G.low : G.high;
+  const lowRes = G.moving || spMorph.running;
+  const feats = lowRes ? G.low : G.high;
   const groups = new Map(), gold = goldFill();
   for (const f of feats){
+    if (f.c === 'AQ' && a < .05) continue;
     const st = f.c ? status(f.c) : null;
-    const key = f.c === 'AQ' ? '#f4f6f9' : st === 'visited' ? colorFor(f.c) : st === 'wish' ? 'wish' : 'gold';
+    const key = f.c === 'AQ' ? 'ice' : st === 'visited' ? colorFor(f.c) : st === 'wish' ? 'wish' : 'gold';
     (groups.get(key) || groups.set(key, []).get(key)).push(f);
   }
   for (const [key, list] of groups){
+    if (G.dbgNoFill) break;
     ctx.beginPath(); list.forEach(f => path(f));
-    ctx.fillStyle = key === 'gold' ? gold : key === 'wish' ? G.wish : key; ctx.fill();
+    ctx.fillStyle = key === 'gold' ? gold : key === 'wish' ? G.wish : key === 'ice' ? `rgba(244,246,249,${a})` : key; ctx.fill();
   }
-  ctx.beginPath(); feats.forEach(f => path(f));
+  if (!G.dbgNoStroke){ ctx.beginPath(); path(lowRes ? G.meshLow : G.meshHigh); }
   ctx.strokeStyle = 'rgba(150,115,45,.75)'; ctx.lineWidth = .5; ctx.stroke();
+  if (a > .05){ ctx.beginPath(); path(lowRes ? G.aqLow : G.aqHigh); ctx.strokeStyle = `rgba(160,170,185,${.8 * a})`; ctx.stroke(); }
   const sel = S.sheet?.code;
-  if (sel){ ctx.beginPath(); feats.filter(f => f.c === sel).forEach(f => path(f)); ctx.strokeStyle = '#1d1d1f'; ctx.lineWidth = 1.6; ctx.stroke(); }
-  if (t > .05){ // Licht & Schatten → räumliche Kugel
-    ctx.save(); ctx.beginPath(); path({ type:'Sphere' }); ctx.clip();
+  if (sel && t >= .999){ ctx.beginPath(); feats.filter(f => f.c === sel).forEach(f => path(f)); ctx.strokeStyle = '#1d1d1f'; ctx.lineWidth = 1.6; ctx.stroke(); }
+  if (a > 0){ // Licht & Schatten → räumliche Kugel
+    ctx.save(); ctx.beginPath(); ctx.arc(tx, ty, R, 0, 7); ctx.clip();
     const g = ctx.createRadialGradient(tx - R * .35, ty - R * .4, R * .05, tx, ty, R * 1.05);
-    g.addColorStop(0, `rgba(255,255,255,${.38 * t})`); g.addColorStop(.45, 'rgba(255,255,255,0)');
-    g.addColorStop(.85, `rgba(20,40,80,${.08 * t})`); g.addColorStop(1, `rgba(20,40,80,${.22 * t})`);
+    g.addColorStop(0, `rgba(255,255,255,${.38 * a})`); g.addColorStop(.45, 'rgba(255,255,255,0)');
+    g.addColorStop(.85, `rgba(20,40,80,${.08 * a})`); g.addColorStop(1, `rgba(20,40,80,${.22 * a})`);
     ctx.fillStyle = g; ctx.fillRect(tx - R * 1.1, ty - R * 1.1, R * 2.2, R * 2.2);
     ctx.restore();
   }
@@ -557,6 +593,7 @@ function setMode(mode){
       const c = BASE.invert([(vb[0] - PZ.x) / PZ.k, (vb[1] - PZ.y) / PZ.k]) || [15, 50];
       G.rot = [-c[0], clamp(-c[1], -89, 89)];
       G.R = clamp(G.A.scale, rMin(), rMax());
+      G.c = [-G.rot[0], -G.rot[1]]; G.pc0 = [u.cx - r.left, u.cy - r.top];
       spMorph.set(0);
     }
     G.mode = 'globe';
@@ -571,6 +608,9 @@ function setMode(mode){
       PZ.k = k; PZ.x = clamp((u.cx - m.e) / m.a - k * c[0], b.minX, b.maxX); PZ.y = clamp((u.cy - m.f) / m.a - k * c[1], b.minY, b.maxY);
       spX.x = PZ.x; spY.x = PZ.y; spK.x = PZ.k; renderPZ();
       G.A = flatParams();
+      G.c = [-G.rot[0], -G.rot[1]];
+      const pf = d3.geoProjection(NE).rotate(G.A.rot).scale(G.A.scale).translate(G.A.tr);
+      G.pc0 = pf(G.c) || [G.cx, G.cy];
     }
     G.mode = 'flat';
     spMorph.to(0, { response:.95, damping:1 }, () => { applyModeClasses(); });
@@ -578,6 +618,7 @@ function setMode(mode){
   }
 }
 $('#btnMode').onclick = () => setMode(G.mode === 'globe' ? 'flat' : 'globe');
+if (DEMO) window.__tc = { G, spMorph, drawGlobe, setMode, PZ, applyPZ, animateGlobe, wholeGlobe, europeGlobe }; // nur Demo-Modus: zum Testen
 window.addEventListener('resize', () => requestAnimationFrame(resizeGlobe));
 
 /* ================= Übersicht ================= */
@@ -1134,7 +1175,7 @@ function renderProfile(){
     ${DEMO ? '<p class="muted small">Demo-Modus: Daten werden nur auf diesem Gerät gespeichert, Fotos nur bis zum Neuladen.</p>' : ''}
     <div class="field"><label>Dein Name</label><input id="fName" maxlength="20" value="${esc(me?.display_name || '')}"></div>
     <div class="stack"><button class="btn" id="bName">Name speichern</button><button class="btn danger" id="bOut">Abmelden</button></div>
-    <p class="muted small" style="text-align:center;margin-top:14px">Version 8</p>`;
+    <p class="muted small" style="text-align:center;margin-top:14px">Version 9</p>`;
   fillImgs($('#sheetBody'));
   $('#bAvatar').onclick = () => { $('#avatarInput').value = ''; $('#avatarInput').click(); };
   if ($('#bAvatarDel')) $('#bAvatarDel').onclick = async () => {
